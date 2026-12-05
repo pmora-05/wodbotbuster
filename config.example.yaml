@@ -1,0 +1,52 @@
+# Copia este archivo como config.yaml y rellénalo.
+# config.yaml NO se sube a GitHub (está en .gitignore) porque el repositorio es público.
+# Las contraseñas NUNCA van aquí: van en .env (servidor/Mac) o en Secrets (GitHub).
+
+# 1. Dirección de tu box en WodBuster
+box_url: https://TUBOX.wodbuster.com
+zona_horaria: Europe/Madrid
+
+# 2. Clases que quieres. dia: lunes, martes, miercoles, jueves, viernes, sabado, domingo
+#    tipo (opcional): texto que aparece en el nombre de la clase, por si hay varias a la misma hora.
+#    reservar: reservar al abrir (por defecto sí). vigilar: si está llena, vigilar cancelaciones (por defecto sí).
+clases:
+  - dia: lunes
+    hora: "19:00"
+    tipo: WOD
+  - dia: miercoles
+    hora: "19:00"
+  - dia: viernes
+    hora: "18:00"
+    vigilar: false
+  # Clase suelta en una fecha concreta:
+  # - fecha: 2026-12-20
+  #   hora: "10:00"
+
+# 3. Cuándo abren las reservas
+reservas:
+  dias_antelacion: 7          # cuántos días antes abren
+  hora_apertura: "12:00:00"   # hora exacta de apertura; pon "clase" si abren a la misma hora que la clase
+  reintentar_durante_segundos: 120  # cuánto insistir tras la apertura
+  adelanto_ms: 300            # empezar a preguntar unos ms antes para no llegar tarde
+  permitir_cambio: false      # si ya tienes otra clase ese día, ¿mover esa reserva a esta?
+
+# 4. Cancelación
+cancelacion:
+  horas_antes_limite: 2       # hasta cuántas horas antes de la clase se puede cancelar
+  recordatorio_horas_antes: 3 # email recordatorio N horas antes del límite (0 = no)
+
+# 5. Vigilancia de clases llenas
+vigilancia:
+  intervalo_segundos: 12      # cada cuánto mirar (mínimo 5)
+  dias_vista: 7
+  lista_espera: true          # intentar apuntarse a la lista de espera / aviso de WodBuster
+
+# Días que no vas a ir: no se reservan y, si ya estaban reservados, se cancelan a tiempo.
+ausencias:
+  # - "2026-12-24"           # todo el día
+  # - "2026-12-28 19:00"     # solo esa clase
+
+# 6. Avisos por email
+avisos:
+  email_destino: tu_email@ejemplo.com
+  # eventos: [reserva, plaza, lleno, lista_espera, cancelacion, recordatorio, error]

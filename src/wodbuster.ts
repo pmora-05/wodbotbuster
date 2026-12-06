@@ -104,6 +104,12 @@ export class Cookies {
   get vacio() { return this.lista.length === 0; }
 }
 
+/** Página de bloqueo o desafío anti-bots (Cloudflare) en lugar de la respuesta de WodBuster. */
+function esBloqueo(status: number, html: string): boolean {
+  return [403, 429, 503].includes(status) && /cloudflare|cf-ray|challenge|just a moment|attention required|access denied/i.test(html)
+    || /cf-chl-|challenge-platform|Just a moment\.\.\.|Attention Required! \| Cloudflare/i.test(html);
+}
+
 function valorInput(html: string, id: string): string | undefined {
   const tag = new RegExp(`<input[^>]*id="${id}"[^>]*>`, "i").exec(html)?.[0];
   return tag ? /value="([^"]*)"/i.exec(tag)?.[1]?.replace(/&amp;/g, "&").replace(/&#43;/g, "+") : undefined;
@@ -179,10 +185,14 @@ export class WodBuster {
     if (!this.usuario || !this.password) throw new LoginError("Faltan el usuario o la contraseña de WodBuster");
     this.cookies.lista = [];
     const loginUrl = `${this.origin}/account/login.aspx`;
-    const html = await (await this.pide(loginUrl)).text();
+    const r0 = await this.pide(loginUrl);
+    const html = await r0.text();
+    if (esBloqueo(r0.status, html)) {
+      throw new WodBusterError(`WodBuster bloqueó la conexión desde Cloudflare (HTTP ${r0.status}, protección anti-bots). No es un problema de tu contraseña.`);
+    }
     const vs = valorInput(html, "__VIEWSTATEC"), ev = valorInput(html, "__EVENTVALIDATION"), csrf = valorInput(html, "CSRFToken");
     if (vs === undefined || ev === undefined || csrf === undefined) {
-      throw new WodBusterError("WodBuster no devolvió el formulario de login (¿protección de Cloudflare o cambio en su web?)");
+      throw new WodBusterError(`WodBuster no devolvió el formulario de login (HTTP ${r0.status}, ${html.length} bytes). Puede ser una protección anti-bots o un cambio en su web.`);
     }
     const r1 = await this.postLogin(loginUrl, vs, ev, csrf, {
       "ctl00$ctl00$body$ctl00": "ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLogin$CtlAceptar",
@@ -194,7 +204,11 @@ export class WodBuster {
       "ctl00$ctl00$body$body$CtlLogin$cIoUid": "",
       "ctl00$ctl00$body$body$CtlLogin$CtlAceptar": "Aceptar\n",
     });
-    if (r1.includes('class="Warning"')) throw new LoginError("WodBuster rechazó el email o la contraseña");
+    if (esBloqueo(200, r1)) throw new WodBusterError("WodBuster bloqueó el inicio de sesión (protección anti-bots). No es un problema de tu contraseña.");
+    if (r1.includes('class="Warning"')) {
+      const aviso = /class="Warning"[^>]*>([\s\S]*?)<\//i.exec(r1)?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      throw new LoginError(`WodBuster no aceptó el inicio de sesión${aviso ? `: «${aviso.slice(0, 160)}»` : " (email o contraseña incorrectos)"}`);
+    }
     if (r1.includes("__VIEWSTATEC")) {
       // Paso 2: "confiar en este dispositivo", para que la sesión dure
       await this.postLogin(loginUrl, valorAsync(r1, "__VIEWSTATEC"), valorAsync(r1, "__EVENTVALIDATION"), csrf, {
@@ -229,7 +243,11 @@ export class WodBuster {
       __EVENTVALIDATION: ev, __ASYNCPOST: "true", ...extra,
     });
     const r = await this.pide(url, { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
-    if (r.status !== 200) throw new WodBusterError(`Login: WodBuster respondió HTTP ${r.status}`);
+    if (r.status !== 200) {
+      const t = await r.text();
+      if (esBloqueo(r.status, t)) throw new WodBusterError(`WodBuster bloqueó el inicio de sesión (HTTP ${r.status}, protección anti-bots). No es un problema de tu contraseña.`);
+      throw new WodBusterError(`Login: WodBuster respondió HTTP ${r.status}`);
+    }
     return r.text();
   }
 

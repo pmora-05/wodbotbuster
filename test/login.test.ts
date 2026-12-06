@@ -1,12 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Cookies, WodBuster } from "../src/wodbuster";
+import { Cookies, parseDelta, WodBuster } from "../src/wodbuster";
 
-const FORM = '<form method="post" action="./login.aspx"><input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs"/>' +
-  '<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev"/><input type="hidden" name="CSRFToken" id="CSRFToken" value="t"/>' +
-  '<input name="ctl00$ctl00$body$body$CtlLogin$IoEmail" type="email"/><input name="ctl00$ctl00$body$body$CtlLogin$IoPassword" type="password"/>' +
-  '<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$CtlAceptar" value="Aceptar"/></form>';
+// Estructura real de la página de login de WodBuster (diagnóstico de diciembre de 2026)
+const PAGINA = `<title>Iniciar sesión - WodBuster</title><form method="post" action="./login.aspx" id="form">
+<input type="hidden" name="__RequestVerificationToken" id="__RequestVerificationToken" value="tok" />
+<input type="hidden" name="__EVENTTARGET" id="__EVENTTARGET" value="" />
+<input type="hidden" name="__EVENTARGUMENT" id="__EVENTARGUMENT" value="" />
+<input type="hidden" name="__LASTFOCUS" id="__LASTFOCUS" value="" />
+<input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="" />
+<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev" />
+<script>Sys.WebForms.PageRequestManager._initialize('ctl00$ctl00$body$ctl00', 'form', [], [], [], 90, 'ctl00$ctl00');</script>
+<button type="button">ES</button>
+<select name="ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma" id="body_CtlIdiomaAcceso_IoIdioma"><option value="en">English</option><option selected="selected" value="es">Español</option></select>
+<input type="submit" name="ctl00$ctl00$body$body$CtlLoginComplete" value="" id="body_body_CtlLoginComplete" />
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTri" id="body_body_CtlLogin_IoTri" />
+<input name="ctl00$ctl00$body$body$CtlLogin$IoEmail" type="email" id="body_body_CtlLogin_IoEmail" />
+<input name="ctl00$ctl00$body$body$CtlLogin$IoPassword" type="password" id="body_body_CtlLogin_IoPassword" />
+<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$CtlAceptar" value="Aceptar" id="body_body_CtlLogin_CtlAceptar" />
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$cIoUid" id="cIoUid" />
+<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$cCtlFireBaseAceptar" value="" id="cCtlFireBaseAceptar" />
+</form>`;
 
-function simula(respuestas: Array<[number, string, Record<string, string>?]>) {
+const delta = (...b: [string, string, string][]) => "1|#||4|" + b.map(([t, i, c]) => `${c.length}|${t}|${i}|${c}|`).join("");
+
+type Resp = [number, string, Record<string, string>?];
+function simula(respuestas: Resp[]) {
   const cola = [...respuestas];
   const f = vi.fn(async (_url: string, _init?: RequestInit) => {
     const [status, body, headers] = cola.shift() ?? [500, ""];
@@ -15,47 +34,76 @@ function simula(respuestas: Array<[number, string, Record<string, string>?]>) {
   vi.stubGlobal("fetch", f);
   return f;
 }
+const enviado = (f: ReturnType<typeof simula>, n: number) => new URLSearchParams(String(f.mock.calls[n][1]?.body));
 
-describe("errores de login", () => {
+describe("login en WodBuster", () => {
   afterEach(() => vi.unstubAllGlobals());
-  const wb = () => new WodBuster("https://box.wodbuster.com", "yo@x.com", "pw", new Cookies());
+  const wb = (box = "https://box.wodbuster.com") => new WodBuster(box, "yo@x.com", "pw", new Cookies());
+
+  it("envía el formulario como el navegador y completa «confiar en este dispositivo»", async () => {
+    const f = simula([
+      [200, PAGINA, { "Set-Cookie": "__RequestVerificationToken=c; Path=/" }],
+      [200, delta(["updatePanel", "p", '<div id="CtlConfiar">¿Confías?</div>'], ["hiddenField", "__VIEWSTATEC", "vs2"], ["hiddenField", "__EVENTVALIDATION", "ev2"])],
+      [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
+      [200, "inicio"],                                      // sigue la redirección
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'], // box/user/
+    ]);
+    const w = wb();
+    await w.login();
+    const p1 = enviado(f, 1);
+    expect(p1.get("__RequestVerificationToken")).toBe("tok");
+    expect(p1.get("__VIEWSTATEC")).toBe("vs");
+    expect(p1.get("__LASTFOCUS")).toBe("");
+    expect(p1.get("ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma")).toBe("es");
+    expect(p1.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLogin$CtlAceptar");
+    expect(p1.get("ctl00$ctl00$body$body$CtlLogin$IoEmail")).toBe("yo@x.com");
+    expect(p1.get("ctl00$ctl00$body$body$CtlLogin$IoPassword")).toBe("pw");
+    expect(p1.get("ctl00$ctl00$body$body$CtlLogin$CtlAceptar")).toBe("Aceptar");
+    expect(p1.has("ctl00$ctl00$body$body$CtlLoginComplete")).toBe(false); // otros botones no se envían
+    expect(p1.has("ctl00$ctl00$body$body$CtlLogin$cCtlFireBaseAceptar")).toBe(false);
+    expect(new Headers(f.mock.calls[1][1]?.headers).get("Cookie")).toContain("__RequestVerificationToken=c");
+    expect(new Headers(f.mock.calls[1][1]?.headers).get("X-MicrosoftAjax")).toBe("Delta=true");
+    const p2 = enviado(f, 2);
+    expect(p2.get("__VIEWSTATEC")).toBe("vs2");
+    expect(p2.get("__RequestVerificationToken")).toBe("tok");
+    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(f.mock.calls[3][0]).toBe("https://wodbuster.com/user/");
+    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("muestra el aviso de WodBuster si rechaza las credenciales", async () => {
+    simula([[200, PAGINA], [200, delta(["updatePanel", "p", '<div class="Warning">Usuario o contraseña incorrectos</div>'])]]);
+    await expect(wb().login()).rejects.toThrow("«Usuario o contraseña incorrectos»");
+  });
+
+  it("explica qué respondió WodBuster si no confirma la sesión", async () => {
+    simula([[200, PAGINA], [200, delta(["updatePanel", "p", "<p>Algo inesperado</p>"])], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA]]);
+    await expect(wb().login()).rejects.toThrow(/no confirmó el inicio de sesión.*\[#,updatePanel\].*Algo inesperado/);
+  });
 
   it("detecta el bloqueo anti-bots de Cloudflare", async () => {
     simula([[403, "<title>Attention Required! | Cloudflare</title>"]]);
     await expect(wb().login()).rejects.toThrow(/bloqueó la conexión desde Cloudflare \(HTTP 403/);
   });
-  it("muestra el aviso de WodBuster si rechaza las credenciales", async () => {
-    simula([[200, FORM], [200, '<span class="Warning">Usuario o contraseña no válidos</span>']]);
-    await expect(wb().login()).rejects.toThrow("«Usuario o contraseña no válidos»");
-  });
-  it("sigue la redirección de la página de login y envía el formulario a la dirección final", async () => {
-    const f = simula([
-      [302, "", { Location: "/account/login.aspx?ReturnUrl=%2f" }],
-      [200, FORM.replace('value="vs"', "value='vs'")],
-      [200, '<span class="Warning">mal</span>'],
-    ]);
-    await expect(wb().login()).rejects.toThrow("«mal»");
-    expect(f.mock.calls[2][0]).toBe("https://wodbuster.com/account/login.aspx?ReturnUrl=%2f");
-    const enviado = new URLSearchParams(String(f.mock.calls[2][1]?.body));
-    expect(enviado.get("__VIEWSTATEC")).toBe("vs");
-    expect(enviado.get("CSRFToken")).toBe("t");
-    expect(enviado.get("ctl00$ctl00$body$body$CtlLogin$IoEmail")).toBe("yo@x.com");
-    expect(enviado.get("ctl00$ctl00$body$body$CtlLogin$IoPassword")).toBe("pw");
-    expect(enviado.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLogin$CtlAceptar");
-  });
-  it("informa si la página de login no trae el formulario", async () => {
+
+  it("informa si la página de login no trae el formulario y detecta captchas", async () => {
     simula([[200, "<html>otra cosa</html>"]]);
     await expect(wb().login()).rejects.toThrow(/no devolvió el formulario de login \(HTTP 200, 22 bytes, wodbuster.com\/account\/login.aspx/);
-  });
-  it("detecta un captcha en la página de login", async () => {
     simula([[200, '<title>Login</title><div class="g-recaptcha"></div>']]);
     await expect(wb().login()).rejects.toThrow(/captcha: recaptcha/);
   });
+
   it("el diagnóstico resume la página sin valores de los campos", async () => {
-    simula([[200, "<title>Entrar</title>" + FORM]]);
+    simula([[200, PAGINA]]);
     const d = await wb().diagnosticoLogin();
-    expect(d.titulo).toBe("Entrar");
-    expect(d.campos.find((c) => c.name === "CSRFToken")).toEqual({ tag: "input", type: "hidden", name: "CSRFToken", id: "CSRFToken", largoValor: 1 });
-    expect(JSON.stringify(d)).not.toContain('"vs"');
+    expect(d.titulo).toBe("Iniciar sesión - WodBuster");
+    expect(d.campos.find((c) => c.name === "__RequestVerificationToken")?.largoValor).toBe(3);
+    expect(JSON.stringify(d)).not.toContain('"tok"');
+  });
+
+  it("lee las respuestas parciales de ASP.NET", () => {
+    expect(parseDelta(delta(["hiddenField", "__VIEWSTATEC", "a|b"], ["pageRedirect", "", "%2fx"])))
+      .toEqual([{ tipo: "#", id: "", contenido: "4" }, { tipo: "hiddenField", id: "__VIEWSTATEC", contenido: "a|b" }, { tipo: "pageRedirect", id: "", contenido: "%2fx" }]);
+    expect(parseDelta("<html>")).toBeNull();
   });
 });

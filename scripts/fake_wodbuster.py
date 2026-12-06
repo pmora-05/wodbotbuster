@@ -69,17 +69,13 @@ class WB(BaseHTTPRequestHandler):
             e["llamadas"] = ESTADO["llamadas"][-40:]
             return self.envia(200, json.dumps(e), ctype="application/json")
         if u.path == "/account/login.aspx":
-            return self.envia(200, '<form method="post" action="./login.aspx"><input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />'
-                                   '<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev"/>'
-                                   '<input type="hidden" name="CSRFToken" id="CSRFToken" value="tok"/>'
-                                   '<input name="ctl00$ctl00$body$body$CtlLogin$IoEmail" type="email"/>'
-                                   '<input name="ctl00$ctl00$body$body$CtlLogin$IoPassword" type="password"/>'
-                                   '<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$CtlAceptar" value="Aceptar"/></form>')
+            # Copia de la estructura real (diciembre 2026): token anti-CSRF en campo + cookie
+            return self.envia(200, PAGINA_LOGIN, headers={"Set-Cookie": "__RequestVerificationToken=tok-cookie; Path=/; HttpOnly"})
         if not self.logueado():
             return self.envia(302, headers={"Location": "/account/login.aspx"})
         if u.path == "/account/roadtobox.aspx":
             return self.envia(302, headers={"Location": f"http://127.0.0.1:{self.server.server_address[1]}/box/user/"})
-        if u.path == "/box/user/":
+        if u.path in ("/box/user/", "/user/"):
             return self.envia(200, f'<img src="/static/atletas/a/b/c/{ATLETA}.jpg">')
         h = u.path.rsplit("/", 1)[-1]
         if h == "LoadClass.ashx":
@@ -109,13 +105,46 @@ class WB(BaseHTTPRequestHandler):
         if self.path == "/control":
             ESTADO.update(json.loads(raw))
             return self.envia(200, "{}", ctype="application/json")
-        body = parse_qs(raw)
-        pw = body.get("ctl00$ctl00$body$body$CtlLogin$IoPassword")
-        if pw == ["bien"]:
-            return self.envia(200, "1|#||4|__VIEWSTATEC|vs2|__EVENTVALIDATION|ev2|", headers={"Set-Cookie": "sid=ok; Path=/"})
-        if pw:
-            return self.envia(200, '<span class="Warning">Credenciales no válidas</span>')
-        return self.envia(200, "ok")
+        b = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+        delta = lambda *bloques: "1|#||4|" + "".join(f"{len(c)}|{t}|{i}|{c}|" for t, i, c in bloques)
+        token_ok = b.get("__RequestVerificationToken") == "tok-campo" and "__RequestVerificationToken=tok-cookie" in (self.headers.get("Cookie") or "")
+        if not token_ok or "__VIEWSTATEC" not in b or b.get("ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma") != "es":
+            return self.envia(500, "<h1>Error de servidor</h1>")
+        sm = b.get("ctl00$ctl00$body$ctl00", "")
+        if sm.endswith("CtlLogin$CtlAceptar"):
+            if b.get("ctl00$ctl00$body$body$CtlLogin$IoPassword") != "bien":
+                return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div class="Warning">Usuario o contraseña incorrectos</div>'),
+                                             ("hiddenField", "__EVENTVALIDATION", "ev-err")), ctype="text/plain")
+            return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div id="CtlConfiar">¿Confías en este dispositivo?</div>'),
+                                         ("hiddenField", "__VIEWSTATEC", "vs2"), ("hiddenField", "__EVENTVALIDATION", "ev2")), ctype="text/plain")
+        if sm.endswith("CtlConfiar$CtlSeguro") and b.get("__VIEWSTATEC") == "vs2":
+            return self.envia(200, delta(("pageRedirect", "", "%2fuser%2f")), headers={"Set-Cookie": "sid=ok; Path=/"}, ctype="text/plain")
+        return self.envia(500, "<h1>Petición inesperada</h1>")
+
+
+PAGINA_LOGIN = """<!DOCTYPE html><html><head><title>Iniciar sesión - WodBuster</title></head><body>
+<form method="post" action="./login.aspx" id="form">
+<input type="hidden" name="__RequestVerificationToken" id="__RequestVerificationToken" value="tok-campo" />
+<input type="hidden" name="__EVENTTARGET" id="__EVENTTARGET" value="" />
+<input type="hidden" name="__EVENTARGUMENT" id="__EVENTARGUMENT" value="" />
+<input type="hidden" name="__LASTFOCUS" id="__LASTFOCUS" value="" />
+<input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="" />
+<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev" />
+<script type="text/javascript">Sys.WebForms.PageRequestManager._initialize('ctl00$ctl00$body$ctl00', 'form', ['tctl00$ctl00$body$body$UpdatePanel','body_body_UpdatePanel'], [], [], 90, 'ctl00$ctl00');</script>
+<button type="button">ES</button><button type="button">EN</button>
+<select name="ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma" id="body_CtlIdiomaAcceso_IoIdioma"><option selected="selected" value="es">Español</option><option value="en">English</option></select>
+<input type="submit" name="ctl00$ctl00$body$body$CtlLoginComplete" value="" id="body_body_CtlLoginComplete" style="display:none" />
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTri" id="body_body_CtlLogin_IoTri" />
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTrg" id="body_body_CtlLogin_IoTrg" />
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTra" id="body_body_CtlLogin_IoTra" />
+<input name="ctl00$ctl00$body$body$CtlLogin$IoEmail" type="email" id="body_body_CtlLogin_IoEmail" />
+<input name="ctl00$ctl00$body$body$CtlLogin$IoPassword" type="password" id="body_body_CtlLogin_IoPassword" />
+<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$CtlAceptar" value="Aceptar" id="body_body_CtlLogin_CtlAceptar" />
+<button type="button" id="googleReg">Google</button>
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$cIoUid" id="cIoUid" />
+<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$cCtlFireBaseAceptar" value="" id="cCtlFireBaseAceptar" />
+</form></body></html>"""
 
 
 class SMTP(socketserver.StreamRequestHandler):

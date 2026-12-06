@@ -152,10 +152,35 @@ export function analizaPagina(html: string, status: number, url: string) {
   };
 }
 
-function valorAsync(texto: string, nombre: string): string {
-  const i = texto.indexOf(nombre);
-  return i < 0 ? "" : texto.slice(i + nombre.length + 1).split("|")[0];
+/** Valor seleccionado de cada <select> (el navegador los envía con el formulario). */
+function selects(html: string): Record<string, string> {
+  const res: Record<string, string> = {};
+  for (const m of html.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)) {
+    const nombre = atributo(m[1], "name");
+    if (!nombre) continue;
+    const opciones = [...m[2].matchAll(/<option\b[^>]*>/gi)].map((o) => o[0]);
+    const elegida = opciones.find((o) => /\sselected\b/i.test(o)) ?? opciones[0];
+    if (elegida) res[nombre] = atributo(elegida, "value") ?? "";
+  }
+  return res;
 }
+
+/** Respuesta de un postback asíncrono de ASP.NET: bloques "largo|tipo|id|contenido|". */
+export function parseDelta(t: string): { tipo: string; id: string; contenido: string }[] | null {
+  const res: { tipo: string; id: string; contenido: string }[] = [];
+  let i = 0;
+  while (i < t.length) {
+    const p1 = t.indexOf("|", i), p2 = p1 < 0 ? -1 : t.indexOf("|", p1 + 1), p3 = p2 < 0 ? -1 : t.indexOf("|", p2 + 1);
+    if (p3 < 0) return null;
+    const largo = Number(t.slice(i, p1));
+    if (!/^\d+$/.test(t.slice(i, p1)) || t[p3 + 1 + largo] !== "|") return null;
+    res.push({ tipo: t.slice(p1 + 1, p2), id: t.slice(p2 + 1, p3), contenido: t.substr(p3 + 1, largo) });
+    i = p3 + 2 + largo;
+  }
+  return res.length ? res : null;
+}
+
+const resumenTexto = (html: string) => texto(html).slice(0, 160);
 
 export class WodBuster {
   /** Peticiones hechas en esta invocación (Cloudflare gratis permite 50). */
@@ -218,19 +243,20 @@ export class WodBuster {
     if (!(await this.sesionValida())) await this.login();
   }
 
+  /** Resumen de la última respuesta al login, para explicar los errores. */
+  private respuestaLogin = "";
+
   async login(): Promise<void> {
     if (!this.usuario || !this.password) throw new LoginError("Faltan el usuario o la contraseña de WodBuster");
     this.cookies.lista = [];
+    this.respuestaLogin = "";
     // WodBuster puede redirigir la página de login (otra dirección, parámetros...): hay que seguirla
     const { r: r0, url: loginUrl } = await this.pideSiguiendo(`${this.origin}/account/login.aspx`);
     const html = await r0.text();
     if (esBloqueo(r0.status, html)) {
       throw new WodBusterError(`WodBuster bloqueó la conexión desde Cloudflare (HTTP ${r0.status}, protección anti-bots). No es un problema de tu contraseña.`);
     }
-    // Igual que el navegador: se envían todos los campos ocultos del formulario
     const cs = campos(html);
-    const ocultos: Record<string, string> = {};
-    for (const c of cs) if (c.type === "hidden" && c.name) ocultos[c.name] = c.value;
     const busca = (re: RegExp, tipo?: string) => cs.find((c) => re.test(c.name) || re.test(c.id) || (tipo && c.type === tipo && c.tag === "input"));
     const campoPw = busca(/IoPassword/i, "password");
     if (!campoPw) {
@@ -240,43 +266,79 @@ export class WodBuster {
       throw new WodBusterError(`WodBuster no devolvió el formulario de login (HTTP ${r0.status}, ${html.length} bytes, ${u.host}${u.pathname}${titulo ? `, «${titulo.slice(0, 80)}»` : ""}${captcha ? `, captcha: ${captcha}` : ""}). Pulsa «Diagnóstico del login» en Ajustes y pásale el resultado a quien mantiene WodBot.`);
     }
     const campoEmail = busca(/IoEmail/i, "email") ?? cs.find((c) => c.tag === "input" && c.type === "text" && /mail|user|usuario/i.test(c.name + c.id));
-    const boton = cs.find((c) => /CtlAceptar/i.test(c.name)) ?? cs.find((c) => (c.type === "submit") && c.name);
+    const boton = cs.find((c) => /CtlLogin\$CtlAceptar$/i.test(c.name)) ?? cs.find((c) => /CtlAceptar/i.test(c.name) && !/FireBase/i.test(c.name));
     const nombreEmail = campoEmail?.name || "ctl00$ctl00$body$body$CtlLogin$IoEmail";
     const nombrePw = campoPw.name || "ctl00$ctl00$body$body$CtlLogin$IoPassword";
     const nombreBoton = boton?.name || "ctl00$ctl00$body$body$CtlLogin$CtlAceptar";
-    const gestorScript = nombreBoton.includes("$body$body$") ? "ctl00$ctl00$body$ctl00" : null;
-    const csrf = ocultos.CSRFToken ?? "";
+    // El ScriptManager de ASP.NET (postback asíncrono, como hace la web con JavaScript)
+    const sm = /PageRequestManager\._initialize\(\s*['"]([^'"]+)['"]/.exec(html)?.[1] ?? "ctl00$ctl00$body$ctl00";
+
+    // Igual que el navegador: campos ocultos, selects y textos del formulario, más email, contraseña y el botón pulsado
+    const formulario: Record<string, string> = { __EVENTTARGET: "", __EVENTARGUMENT: "", __LASTFOCUS: "", __VIEWSTATE: "" };
+    for (const c of cs) if (c.name && c.tag === "input" && ["hidden", "text", "email"].includes(c.type)) formulario[c.name] = c.value;
+    Object.assign(formulario, selects(html));
+
     const r1 = await this.postLogin(loginUrl, {
-      __EVENTTARGET: "", __EVENTARGUMENT: "", __VIEWSTATE: "", ...ocultos,
-      ...(gestorScript ? { [gestorScript]: `${gestorScript}|${nombreBoton}`, __ASYNCPOST: "true" } : {}),
-      ...Object.fromEntries(cs.filter((c) => c.tag === "input" && c.name && ["text", "email"].includes(c.type) && c.name !== nombreEmail).map((c) => [c.name, c.value])),
+      ...formulario,
+      [sm]: `${sm}|${nombreBoton}`,
       [nombreEmail]: this.usuario,
       [nombrePw]: this.password,
-      [nombreBoton]: boton?.value || "Aceptar\n",
+      [nombreBoton]: boton?.value || "Aceptar",
+      __ASYNCPOST: "true",
     });
-    if (esBloqueo(200, r1)) throw new WodBusterError("WodBuster bloqueó el inicio de sesión (protección anti-bots). No es un problema de tu contraseña.");
-    if (r1.includes('class="Warning"')) {
-      const aviso = /class="Warning"[^>]*>([\s\S]*?)<\//i.exec(r1)?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      throw new LoginError(`WodBuster no aceptó el inicio de sesión${aviso ? `: «${aviso.slice(0, 160)}»` : " (email o contraseña incorrectos)"}`);
-    }
-    if (r1.includes("__VIEWSTATEC")) {
+    let res = this.interpreta(r1, formulario);
+    if (res.html.includes("CtlConfiar")) {
       // Paso 2: "confiar en este dispositivo", para que la sesión dure
-      await this.postLogin(loginUrl, {
-        CSRFToken: csrf, __EVENTTARGET: "", __EVENTARGUMENT: "", __VIEWSTATE: "", __ASYNCPOST: "true",
-        __VIEWSTATEC: valorAsync(r1, "__VIEWSTATEC"), __EVENTVALIDATION: valorAsync(r1, "__EVENTVALIDATION"),
-        "ctl00$ctl00$body$ctl00": "ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro",
+      const r2 = await this.postLogin(loginUrl, {
+        ...formulario,
+        [sm]: `${sm}|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro`,
         "ctl00$ctl00$body$body$CtlConfiar$dispositivo": "CtlSeguro",
+        __ASYNCPOST: "true",
       });
+      res = this.interpreta(r2, formulario);
     }
+    if (res.redireccion) {
+      await this.pideSiguiendo(new URL(res.redireccion, loginUrl).toString()).then((x) => x.r.arrayBuffer().catch(() => {}));
+    }
+
     if (!this.boxUrl) this.boxUrl = await this.detectaBox();
     let { r, url } = await this.pideSiguiendo(`${this.boxUrl}/user/`);
     if (url.toLowerCase().includes("login")) {
       await r.arrayBuffer().catch(() => {});
       await this.pideSiguiendo(`${this.origin}/account/roadtobox.aspx`).then((x) => x.r.arrayBuffer().catch(() => {}));
       ({ r, url } = await this.pideSiguiendo(`${this.boxUrl}/user/`));
-      if (url.toLowerCase().includes("login")) throw new LoginError("Has entrado en WodBuster, pero no tienes acceso a ese box. Revisa la dirección del box.");
+      if (url.toLowerCase().includes("login")) {
+        throw new LoginError(`WodBuster no confirmó el inicio de sesión, o no tienes acceso a ${new URL(this.boxUrl).host}. ${this.respuestaLogin}`);
+      }
     }
     this.extraeIdAtleta(await r.text());
+  }
+
+  /** Lee la respuesta a un envío del formulario de login (parcial de ASP.NET o página completa). */
+  private interpreta(texto: string, formulario: Record<string, string>): { html: string; redireccion?: string } {
+    if (esBloqueo(200, texto)) throw new WodBusterError("WodBuster bloqueó el inicio de sesión (protección anti-bots). No es un problema de tu contraseña.");
+    const delta = parseDelta(texto);
+    let html = texto, redireccion: string | undefined;
+    if (delta) {
+      html = delta.filter((d) => d.tipo === "updatePanel").map((d) => d.contenido).join("\n");
+      for (const d of delta) {
+        if (d.tipo === "hiddenField") formulario[d.id] = d.contenido;
+        if (d.tipo === "pageRedirect") redireccion = decodeURIComponent(d.contenido);
+        if (d.tipo === "error") throw new WodBusterError(`WodBuster devolvió un error al iniciar sesión: ${d.contenido.slice(0, 200)}`);
+      }
+    } else {
+      for (const c of campos(texto)) if (c.type === "hidden" && c.name) formulario[c.name] = c.value;
+      const meta = /<meta[^>]+http-equiv=["']?refresh[^>]*url=([^"'>]+)/i.exec(texto)?.[1];
+      if (meta) redireccion = meta;
+    }
+    const tipos = delta ? [...new Set(delta.map((d) => d.tipo))].join(",") : `página completa ${texto.length} bytes`;
+    this.respuestaLogin = `Respuesta de WodBuster: [${tipos}]${redireccion ? ` → ${redireccion.slice(0, 80)}` : ""} «${resumenTexto(html)}»`;
+    const aviso = /class=["'][^"']*\bWarning\b[^"']*["'][^>]*>([\s\S]*?)<\//i.exec(html)?.[1];
+    if (aviso !== undefined) {
+      const t = resumenTexto(aviso);
+      throw new LoginError(`WodBuster no aceptó el inicio de sesión${t ? `: «${t}»` : " (email o contraseña incorrectos)"}`);
+    }
+    return { html, redireccion };
   }
 
   /** Si el usuario solo tiene un box, WodBuster redirige a él. */
@@ -286,7 +348,8 @@ export class WodBuster {
     const loc = r.headers.get("Location") ?? "";
     const i = loc.indexOf("/user");
     if (r.status >= 300 && r.status < 400 && i > 0 && !loc.includes("login")) return new URL(loc.slice(0, i), this.origin).toString().replace(/\/+$/, "");
-    throw new WodBusterError("No pude averiguar tu box automáticamente (¿tienes varios?). Escribe su dirección.");
+    if (loc.toLowerCase().includes("login")) throw new LoginError(`WodBuster no confirmó el inicio de sesión. ${this.respuestaLogin}`);
+    throw new WodBusterError("No pude averiguar tu box automáticamente (¿tienes varios?). Escribe su dirección en Ajustes.");
   }
 
   /** Página de login resumida, para diagnosticar (no envía credenciales). */
@@ -297,7 +360,13 @@ export class WodBuster {
 
   private async postLogin(url: string, datos: Record<string, string>) {
     const body = new URLSearchParams(datos);
-    const r = await this.pide(url, { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
+    const r = await this.pide(url, {
+      method: "POST", body, headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "X-MicrosoftAjax": "Delta=true", "X-Requested-With": "XMLHttpRequest",
+        "Origin": new URL(url).origin, "Referer": url, "Accept": "*/*",
+      },
+    });
     if (r.status !== 200) {
       const t = await r.text();
       if (esBloqueo(r.status, t)) throw new WodBusterError(`WodBuster bloqueó el inicio de sesión (HTTP ${r.status}, protección anti-bots). No es un problema de tu contraseña.`);

@@ -1,10 +1,5 @@
-# Datos personales y secretos: nunca a GitHub
-config.yaml
+node_modules/
+.wrangler/
+.dev.vars
 .env
-datos/
-# Python
-__pycache__/
-*.pyc
-.venv/
-venv/
-.pytest_cache/
+dist/

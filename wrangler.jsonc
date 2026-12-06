@@ -1,0 +1,22 @@
+{
+  // Configuración de Cloudflare Workers. Cada persona despliega su propia copia.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wodbot",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "BOT", "class_name": "BotDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotDO"] }],
+  "vars": {
+    "WODBUSTER_ORIGIN": "https://wodbuster.com"
+  },
+  "observability": { "enabled": true }
+}

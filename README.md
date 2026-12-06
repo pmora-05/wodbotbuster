@@ -1,169 +1,140 @@
 # WodBot · reservas automáticas en WodBuster
 
-Bot en Python que:
+WodBot reserva tus clases de WodBuster por ti y se maneja desde el móvil.
 
-- **Reserva al segundo exacto** en que abren las reservas. Se prepara 90 s antes (sesión iniciada y conexión abierta), ajusta la hora con el reloj de WodBuster y empieza a preguntar unos milisegundos antes de la apertura.
-- **Vigila las clases llenas** cada ~12 s y reserva en cuanto alguien cancela.
-- **Se apunta a la lista de espera** cuando una clase está llena.
-- **Cancela a tiempo** las clases de los días que marques como ausencia y te **recuerda** que puedes cancelar antes de que acabe el plazo.
-- **Te avisa por email** (Gmail) de cada reserva, plaza conseguida, lista de espera, cancelación o error.
+- ⚡ **Reserva en el segundo exacto** en que abren las reservas.
+- 👀 **Vigila las clases llenas** y reserva en cuanto alguien cancela.
+- ⏳ **Se apunta a la lista de espera** si la clase está llena.
+- 🗓️ **Cancela a tiempo** los días que marques como «No voy» y te recuerda el plazo de cancelación.
+- ✉️ **Te avisa por email** de todo lo que hace.
+- 📱 **Se usa desde el iPhone** (o Android) como una app: se instala desde Safari, sin App Store.
+- 💸 **Es gratis y no pide tarjeta.** Funciona en el plan gratuito de Cloudflare.
 
-> ⚠️ WodBuster no tiene API pública. El bot imita lo que hace su web, así que puede dejar de funcionar si cambian algo. Revisa las condiciones de uso de WodBuster y de tu box sobre automatización.
+Cada persona instala **su propia copia**, así que nadie más ve tus contraseñas.
 
----
-
-## 1. Configuración (común a todas las opciones)
-
-1. Copia `config.example.yaml` como `config.yaml` y rellena:
-   - `box_url`: la dirección de tu box (`https://tubox.wodbuster.com`).
-   - `clases`: día, hora y, si quieres, el tipo de cada clase.
-   - `reservas.dias_antelacion` y `reservas.hora_apertura`: cuándo abren las reservas.
-   - `cancelacion.horas_antes_limite`: hasta cuándo se puede cancelar.
-   - `vigilar: true/false` en cada clase.
-   - `avisos.email_destino`: dónde quieres recibir los avisos.
-2. Copia `.env.example` como `.env` y pon tu usuario y contraseña de WodBuster y la **contraseña de aplicación** de Gmail. Se crea en https://myaccount.google.com/apppasswords y necesita la verificación en dos pasos activada.
-
-`config.yaml` y `.env` están en `.gitignore`: **nunca se suben a GitHub**. Es importante porque este repositorio es público.
-
-### Ausencias (cancelar a tiempo)
-
-Añade en `config.yaml` los días o las clases a las que no vas a ir:
-
-```yaml
-ausencias:
-  - "2026-12-24"          # todo el día
-  - "2026-12-28 19:00"    # solo esa clase
-```
-
-El bot no las reserva y, si ya estaban reservadas, las cancela enseguida. Si el plazo ya pasó, te avisa. En el modo 24/7, `config.yaml` se recarga solo al guardarlo.
-
-Si cancelas una clase a mano desde la app de WodBuster, el bot lo detecta y no la vuelve a reservar.
+> WodBot no es una app oficial de WodBuster. WodBuster no tiene API pública: el bot imita lo que hace su web y puede dejar de funcionar si la cambian. Revisa las normas de tu box sobre automatización.
 
 ---
 
-## 2. Comandos
+## Instalar tu WodBot (unos 10 minutos)
 
-```bash
-python -m wodbot probar                   # comprueba login, horario y email
-```
-```bash
-python -m wodbot plan                     # tus clases y cuándo abren
-```
-```bash
-python -m wodbot horario mañana           # horario de un día (plazas, estado)
-```
-```bash
-python -m wodbot reservar 2026-12-14 19:00 --tipo WOD   # reservar ya
-```
-```bash
-python -m wodbot reservar 2026-12-21 19:00 --esperar    # esperar a la apertura y reservar al segundo
-```
-```bash
-python -m wodbot cancelar 2026-12-14 19:00
-```
-```bash
-python -m wodbot diagnostico mañana       # guarda la respuesta cruda de WodBuster (para depurar)
-```
-```bash
-python -m wodbot ejecutar                 # modo 24/7: hace todo
-```
+Necesitas una **cuenta de GitHub** y una **cuenta de Cloudflare**. Las dos son gratuitas y **no piden tarjeta**.
 
-Los registros se guardan en `datos/wodbot.log`.
+1. Pulsa este botón:
 
-**Primera prueba recomendada:** reserva una clase poco concurrida con `reservar` y cancélala con `cancelar` antes de confiar en el modo automático.
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/pmora-05/wodbotbuster)
 
----
+2. Inicia sesión o crea tu cuenta de Cloudflare y conecta tu GitHub cuando te lo pida. Cloudflare crea una copia del proyecto en tu GitHub.
+3. En la pantalla de configuración, rellena **`APP_PASSWORD`**: es la contraseña con la que entrarás en tu app. Elige una larga.
+4. Pulsa **Create and deploy** y espera 1 o 2 minutos.
+5. Abre la dirección que te da Cloudflare, del estilo `https://wodbot.tu-usuario.workers.dev`.
+6. **En el iPhone:** abre esa dirección en **Safari**, pulsa **Compartir ⬆︎ → Añadir a pantalla de inicio**, y ya tienes el icono de WodBot.
 
-## 3. Dónde ejecutarlo
+### Primer uso
 
-### Opción A · Oracle Cloud Always Free (recomendada)
+1. **Ajustes → Cuenta de WodBuster:** escribe tu email y tu contraseña de WodBuster y pulsa **Probar conexión**. Si solo tienes un box, se detecta solo.
+2. **Ajustes → ¿Cuándo abre tu box las reservas?** Elige el caso de tu box:
+   - **Cada día:** «cada día a las 20:00 se abren las clases de mañana».
+   - **Semanal:** «el domingo a las 12:00 se abre toda la semana siguiente».
+   - **Días antes:** «7 días antes», a una hora fija o a la misma hora que la clase.
 
-1. Crea una cuenta en https://www.oracle.com/cloud/free/. Elige la región **Madrid** y usa una tarjeta física, no virtual ni prepago. No se cobra nada salvo que mejores la cuenta.
-2. Crea una instancia: *Compute → Instances → Create*. Elige **Ubuntu 22.04 o 24.04** y la forma `VM.Standard.A1.Flex` (ARM, 1 OCPU y 6 GB bastan). Si no hay capacidad ARM, usa `VM.Standard.E2.1.Micro` (AMD). Descarga la clave SSH.
-3. Conéctate y clona el repositorio:
-   ```bash
-   ssh -i tu_clave ubuntu@IP_DE_LA_MAQUINA
-   ```
-   ```bash
-   git clone https://github.com/pmora-05/wodbotbuster.git && cd wodbotbuster
-   ```
-4. Instala el bot. Esto instala Python, sincroniza el reloj con chrony y crea el servicio:
-   ```bash
-   bash deploy/instalar_linux.sh
-   ```
-5. Edita `config.yaml` y `.env` (con `nano config.yaml` y `nano .env`) y comprueba que todo va bien:
-   ```bash
-   .venv/bin/python -m wodbot probar
-   ```
-6. Arranca el bot y mira lo que hace:
-   ```bash
-   sudo systemctl start wodbot
-   ```
-   ```bash
-   journalctl -u wodbot -f
-   ```
+   Si no lo sabes, pulsa **Preguntar a WodBuster**. Verás qué días están abiertos y cuándo abre el siguiente.
+3. **Horario:** toca **＋ Mis clases** en las clases que quieras. También puedes añadirlas a mano en **Mis clases**.
+4. **Avisos por email** (opcional): pon tu Gmail y una [contraseña de aplicación](https://myaccount.google.com/apppasswords). Es una contraseña especial de 16 letras y necesita la verificación en dos pasos activada. Pulsa **Enviar prueba**.
+5. En **Inicio**, activa el bot. 🟢
 
-Oracle puede reclamar las instancias Always Free que considere inactivas. Entra en la consola de vez en cuando.
+**Primera prueba recomendada:** reserva y cancela a mano una clase poco concurrida desde **Horario** antes de confiar en el modo automático.
 
-### Opción B · Raspberry Pi u otro Linux en casa
+### El día a día
 
-Sigue los mismos pasos 3 a 6 de Oracle.
+- **No voy:** marca los días o las clases a los que no irás. El bot no las reserva y, si ya estaban reservadas, las cancela antes del plazo.
+- **Inicio:** muestra la cuenta atrás hasta la próxima apertura, el estado de tus próximas clases y todo lo que ha hecho el bot.
+- Si cancelas una clase desde la app de WodBuster, el bot lo detecta y **no la vuelve a reservar**.
 
-### Opción C · Mac (launchd)
+### Actualizar a la última versión
 
-```bash
-cd wodbotbuster && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-```
-```bash
-cp config.example.yaml config.yaml && cp .env.example .env   # y edítalos
-```
-```bash
-.venv/bin/python -m wodbot probar
-```
-```bash
-mkdir -p datos && sed "s#RUTA#$(pwd)#g" deploy/com.wodbot.plist > ~/Library/LaunchAgents/com.wodbot.plist
-```
-```bash
-launchctl load ~/Library/LaunchAgents/com.wodbot.plist
-```
-
-Solo funciona mientras el Mac esté encendido, sin dormir y con internet. Puedes evitar que se duerma en *Ajustes → Batería / Pantalla*.
-
-### Opción D · GitHub Actions (sin servidor, menos preciso)
-
-1. En GitHub ve a **Settings → Secrets and variables → Actions** y crea estos secretos:
-   `WODBUSTER_USUARIO`, `WODBUSTER_PASSWORD`, `GMAIL_USUARIO`, `GMAIL_APP_PASSWORD` y `WODBOT_CONFIG`, este último con **todo el contenido** de tu `config.yaml`.
-2. Prueba con **Actions → WodBot → Run workflow**.
-3. Activa el horario: en `.github/workflows/wodbot.yml`, quita el `#` de las líneas `schedule` y `cron` y ajusta la hora. El cron va en UTC y GitHub lo retrasa a menudo, así que el trabajo arranca horas antes y el bot espera dentro hasta el segundo exacto.
-
-Ten en cuenta:
-- GitHub desactiva los flujos programados tras unos 60 días sin actividad en el repositorio.
-- Cada ejecución dura como máximo unas 6 horas, así que no vigila las 24 h.
-- En un repositorio público los **registros de Actions son públicos**. Las contraseñas aparecen ocultas, pero se ven las horas de tus clases. Si te importa, haz el repositorio privado (2000 minutos gratis al mes) o usa Oracle.
+Tu copia vive en tu GitHub. Para traer las mejoras de este proyecto, abre tu copia en GitHub y pulsa **Sync fork**. Si GitHub no muestra ese botón, copia los cambios a mano. Cloudflare vuelve a desplegar solo cada vez que cambia tu copia.
 
 ---
 
-## 4. Cómo funciona por dentro
+## Cómo funciona
+
+```
+iPhone (app web) ──► Cloudflare Worker ──► Durable Object «BotDO»
+                                            ├─ guarda tu configuración y tus contraseñas
+                                            ├─ alarmas: se despierta 1 min antes de cada apertura,
+                                            │  espera al milisegundo y reserva
+                                            ├─ cada ~15 s vigila las clases llenas
+                                            ├─ cada 5 min revisa las cancelaciones y los recordatorios
+                                            └─ envía los emails por Gmail (SMTP)
+```
+
+- **Rapidez:** antes de cada apertura, el bot inicia sesión y deja la conexión abierta. Además se sincroniza con el reloj de WodBuster (`SegundosHastaPublicacion`) y empieza a preguntar 300 ms antes. En cuanto el horario aparece, reserva sin más pasos. Los emails salen después, para no retrasar nunca la reserva.
+- **Plan gratuito de Cloudflare:** cada ejecución puede hacer como mucho 50 peticiones. Si la apertura se alarga, el bot continúa en una nueva ejecución sin perder tiempo. El consumo diario (unas 6.000 ejecuciones) queda muy por debajo del límite de 100.000.
 
 | Acción | Llamada a WodBuster |
 |---|---|
-| Login | `wodbuster.com/account/login.aspx` (formulario ASP.NET + “confiar en este dispositivo”) |
+| Login | `wodbuster.com/account/login.aspx` (formulario ASP.NET + «confiar en este dispositivo») |
 | Horario de un día | `/athlete/handlers/LoadClass.ashx?ticks=<medianoche UTC>` |
-| Reservar | `/athlete/handlers/Calendario_Inscribir.ashx?id=…&ticks=…` |
-| Cambiar reserva del día | `/athlete/handlers/Calendario_Mover.ashx` (solo con `permitir_cambio: true`) |
-| Cancelar | `/athlete/handlers/Calendario_Borrar.ashx?id=…&ticks=…&idu=…` |
-| Lista de espera / aviso | `/athlete/handlers/Calendario_Avisar.ashx` (**experimental**) |
+| Reservar | `/athlete/handlers/Calendario_Inscribir.ashx` |
+| Cambiar la reserva del día | `/athlete/handlers/Calendario_Mover.ashx` (solo si lo permites en Ajustes) |
+| Cancelar | `/athlete/handlers/Calendario_Borrar.ashx` |
+| Lista de espera | `/athlete/handlers/Calendario_Avisar.ashx` (**experimental**) |
 
-La sesión se guarda en `datos/cookies.json` para no tener que iniciar sesión cada vez.
+Si algo no cuadra con tu box, pulsa **Ajustes → Diagnóstico**. Muestra la respuesta de WodBuster para un día, sin contraseñas, y con ella se puede ajustar el bot.
 
-**Si algo no cuadra con tu box** (por ejemplo, la lista de espera), ejecuta `python -m wodbot diagnostico <fecha>` con una clase llena. Guarda en `datos/` la respuesta de WodBuster, sin contraseñas, para poder ajustar el bot.
+**Posible problema:** WodBuster usa la protección de Cloudflare. Si en algún momento bloquea las peticiones del bot, **Probar conexión** dirá que no recibe el formulario de login.
 
-**Cloudflare:** WodBuster usa Cloudflare, que a veces bloquea las IPs de centros de datos (Oracle, GitHub). Si `probar` dice que no recibe el formulario de login, prueba desde casa o el Mac.
+## Personalizar el diseño
 
-## 5. Tests
+La app son tres archivos en `public/`: `index.html`, `app.css` y `app.js`.
+
+- **Colores, bordes y letra:** cambia las variables del principio de `public/app.css` (`--acento`, `--fondo`…). Hay un tema oscuro y otro claro, que sigue el ajuste del móvil.
+- **Iconos:** están en `public/icons/`. Hacen falta las medidas 180, 192 y 512 px.
+- **Textos:** están en `public/app.js`.
+
+## Desarrollo
 
 ```bash
-pip install pytest && python -m pytest -q
+npm install
+```
+```bash
+npm test             # pruebas de fechas y reglas de apertura
+```
+```bash
+npm run check        # comprobación de tipos
 ```
 
-Los tests usan un WodBuster falso y un reloj simulado. Comprueban, entre otras cosas, que la reserva sale menos de 200 ms después de la apertura.
+Prueba completa en local, con un WodBuster y un servidor de correo falsos:
+
+```bash
+cp .dev.vars.example .dev.vars   # y añade las líneas de "local" de abajo
+```
+```bash
+python3 scripts/fake_wodbuster.py &
+```
+```bash
+npm run dev
+```
+
+Líneas para `.dev.vars` en local:
+
+```
+APP_PASSWORD=prueba-local
+WODBUSTER_ORIGIN=http://127.0.0.1:8790
+SMTP_HOST=127.0.0.1
+SMTP_PORT=2525
+SMTP_TLS=off
+PERMITIR_HTTP=1
+```
+
+En la app, usa la contraseña de WodBuster `bien`; cualquier otra falla.
+
+Código:
+
+- `src/index.ts`: punto de entrada; sirve la app y pasa `/api` al bot.
+- `src/bot.ts`: el bot (Durable Object): alarmas, reservas, vigilancia, cancelaciones y API.
+- `src/wodbuster.ts`: cliente de WodBuster.
+- `src/planner.ts`: reglas de apertura y clases objetivo.
+- `src/time.ts`: fechas y zona horaria.
+- `src/smtp.ts`: envío de emails por Gmail.

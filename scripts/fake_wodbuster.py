@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""WodBuster y servidor de correo FALSOS para probar WodBot en local (npm run dev).
+
+Uso:  python3 scripts/fake_wodbuster.py   (WodBuster en :8790, SMTP en :2525)
+Control: POST http://127.0.0.1:8790/control  {"abre": <epoch ms>, "llena": "20:00"}
+Estado:  GET  http://127.0.0.1:8790/control
+"""
+import datetime as dt
+import json
+import socketserver
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo("Europe/Madrid")
+ESTADO = {
+    "abre": 0,            # epoch ms a partir del cual se publican los días >= mañana
+    "reservas": {},       # "ticks:id" -> True
+    "esperas": [],
+    "llamadas": [],       # (ms, ruta)
+    "emails": [],
+    "plazas_libres_20": 0,
+}
+ATLETA = "0123456789abcdef0123456789abcdef"
+
+
+def clases_del_dia(tk: int):
+    fecha = dt.datetime.fromtimestamp(tk, dt.timezone.utc).date()
+    hoy = dt.datetime.now(TZ).date()
+    publicado = fecha <= hoy or time.time() * 1000 >= ESTADO["abre"]
+    if not publicado:
+        return {"Data": [], "SegundosHastaPublicacion": max(0, (ESTADO["abre"] - time.time() * 1000) / 1000),
+                "PrimeraHoraPublicacion": "12/31/2026 12:00:00"}
+    data = []
+    for hora, nombre, cid, plazas, ocupadas in (("07:00:00", "WOD", 1, 12, 4), ("19:00:00", "WOD", 2, 12, 5),
+                                                ("20:00:00", "Open", 3, 10, 10 - ESTADO["plazas_libres_20"])):
+        cid = tk // 86400 * 10 + cid
+        mia = ESTADO["reservas"].get(f"{tk}:{cid}")
+        data.append({"Hora": hora, "Valores": [{"TipoEstado": "Borrable" if mia else "Inscribible", "Valor": {
+            "Id": cid, "Nombre": nombre, "Plazas": plazas, "AtletasEntrenando": [{}] * (ocupadas + (1 if mia else 0))}}]})
+    return {"Data": data}
+
+
+class WB(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def envia(self, code, body="", headers=None, ctype="text/html"):
+        b = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def logueado(self):
+        return "sid=ok" in (self.headers.get("Cookie") or "")
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        ESTADO["llamadas"].append((time.time() * 1000, u.path))
+        if u.path == "/control":
+            e = {k: v for k, v in ESTADO.items() if k != "llamadas"}
+            e["llamadas"] = ESTADO["llamadas"][-40:]
+            return self.envia(200, json.dumps(e), ctype="application/json")
+        if u.path == "/account/login.aspx":
+            return self.envia(200, '<form><input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />'
+                                   '<input type="hidden" id="__EVENTVALIDATION" value="ev"/><input id="CSRFToken" value="tok"/></form>')
+        if not self.logueado():
+            return self.envia(302, headers={"Location": "/account/login.aspx"})
+        if u.path == "/account/roadtobox.aspx":
+            return self.envia(302, headers={"Location": f"http://127.0.0.1:{self.server.server_address[1]}/box/user/"})
+        if u.path == "/box/user/":
+            return self.envia(200, f'<img src="/static/atletas/a/b/c/{ATLETA}.jpg">')
+        h = u.path.rsplit("/", 1)[-1]
+        if h == "LoadClass.ashx":
+            return self.envia(200, json.dumps(clases_del_dia(int(q["ticks"][0]))), ctype="application/json")
+        if h in ("Calendario_Inscribir.ashx", "Calendario_Borrar.ashx", "Calendario_Avisar.ashx"):
+            tk, cid = int(q["ticks"][0]), int(q["id"][0])
+            ok, msg = True, ""
+            if h == "Calendario_Inscribir.ashx":
+                if time.time() * 1000 < ESTADO["abre"] and dt.datetime.fromtimestamp(tk, dt.timezone.utc).date() > dt.datetime.now(TZ).date():
+                    ok, msg = False, "La reserva todavía no está disponible"
+                elif cid % 10 == 3 and ESTADO["plazas_libres_20"] <= 0:
+                    ok, msg = False, "La clase está completa"
+                else:
+                    ESTADO["reservas"][f"{tk}:{cid}"] = True
+                    if cid % 10 == 3:
+                        ESTADO["plazas_libres_20"] -= 1
+            elif h == "Calendario_Borrar.ashx":
+                ok = q.get("idu") == [ATLETA] and ESTADO["reservas"].pop(f"{tk}:{cid}", None) is not None
+            else:
+                ESTADO["esperas"].append(cid)
+            return self.envia(200, json.dumps({"Res": {"EsCorrecto": ok, "ErrorMsg": msg}}), ctype="application/json")
+        self.envia(404)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(n).decode()
+        if self.path == "/control":
+            ESTADO.update(json.loads(raw))
+            return self.envia(200, "{}", ctype="application/json")
+        body = parse_qs(raw)
+        pw = body.get("ctl00$ctl00$body$body$CtlLogin$IoPassword")
+        if pw == ["bien"]:
+            return self.envia(200, "1|#||4|__VIEWSTATEC|vs2|__EVENTVALIDATION|ev2|", headers={"Set-Cookie": "sid=ok; Path=/"})
+        if pw:
+            return self.envia(200, '<span class="Warning">Credenciales no válidas</span>')
+        return self.envia(200, "ok")
+
+
+class SMTP(socketserver.StreamRequestHandler):
+    def handle(self):
+        w = lambda s: self.wfile.write((s + "\r\n").encode())
+        w("220 falso")
+        datos, en_data = [], False
+        for linea in self.rfile:
+            l = linea.decode().rstrip("\r\n")
+            if en_data:
+                if l == ".":
+                    en_data = False
+                    ESTADO["emails"].append("\n".join(datos))
+                    w("250 ok")
+                else:
+                    datos.append(l)
+                continue
+            cmd = l.split(" ")[0].upper()
+            if cmd == "EHLO": w("250-falso"); w("250 AUTH PLAIN")
+            elif cmd == "AUTH": w("235 ok")
+            elif cmd in ("MAIL", "RCPT"): w("250 ok")
+            elif cmd == "DATA": w("354 adelante"); en_data = True; datos = []
+            elif cmd == "QUIT": w("221 adios"); return
+            else: w("500 ?")
+
+
+if __name__ == "__main__":
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    smtp = socketserver.ThreadingTCPServer(("127.0.0.1", 2525), SMTP)
+    threading.Thread(target=smtp.serve_forever, daemon=True).start()
+    print("WodBuster falso en http://127.0.0.1:8790 · SMTP falso en :2525", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", 8790), WB).serve_forever()

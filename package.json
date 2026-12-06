@@ -1,0 +1,19 @@
+{
+  "name": "wodbot",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Reservas automáticas en WodBuster: bot en Cloudflare + app web para el móvil",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  }
+}

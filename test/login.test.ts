@@ -71,6 +71,32 @@ describe("login en WodBuster", () => {
     expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
   });
 
+  it("si el postback asíncrono da HTTP 400, repite como formulario clásico", async () => {
+    const f = simula([
+      [200, PAGINA, { "Set-Cookie": "__RequestVerificationToken=c; Path=/" }],
+      [400, "<h2>Bad Request</h2>"],
+      [302, "", { Location: "/user/", "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
+      [200, "inicio"],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
+    ]);
+    const w = wb();
+    await w.login();
+    expect(new Headers(f.mock.calls[1][1]?.headers).get("RequestVerificationToken")).toBe("tok");
+    const p2 = enviado(f, 2);
+    expect(p2.has("__ASYNCPOST")).toBe(false);
+    expect(p2.has("ctl00$ctl00$body$ctl00")).toBe(false);
+    expect(p2.get("ctl00$ctl00$body$body$CtlLogin$CtlAceptar")).toBe("Aceptar");
+    expect(p2.get("__RequestVerificationToken")).toBe("tok");
+    expect(new Headers(f.mock.calls[2][1]?.headers).get("X-MicrosoftAjax")).toBeNull();
+    expect(f.mock.calls[3][0]).toBe("https://wodbuster.com/user/");
+    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("si los dos envíos fallan, el error incluye lo que dijo WodBuster", async () => {
+    simula([[200, PAGINA], [400, "<h2>Bad Request</h2>"], [400, "<title>Error</title><p>The anti-forgery token could not be decrypted</p>"]]);
+    await expect(wb().login()).rejects.toThrow(/HTTP 400 «.*anti-forgery token.*» \(antes, postback asíncrono: HTTP 400 «Bad Request»\)/);
+  });
+
   it("muestra el aviso de WodBuster si rechaza las credenciales", async () => {
     simula([[200, PAGINA], [200, delta(["updatePanel", "p", '<div class="Warning">Usuario o contraseña incorrectos</div>'])]]);
     await expect(wb().login()).rejects.toThrow("«Usuario o contraseña incorrectos»");

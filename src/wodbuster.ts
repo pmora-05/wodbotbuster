@@ -69,6 +69,8 @@ export function parseDia(fecha: Fecha, data: any): Dia {
 interface Cookie { name: string; value: string; domain: string; hostOnly: boolean; path: string }
 
 /** Tarro de cookies mínimo (WodBuster usa cookies en wodbuster.com y en el subdominio del box). */
+type RespuestaLogin = { status: number; texto: string; location?: string; previo?: string };
+
 export class Cookies {
   constructor(public lista: Cookie[] = []) {}
 
@@ -278,24 +280,26 @@ export class WodBuster {
     for (const c of cs) if (c.name && c.tag === "input" && ["hidden", "text", "email"].includes(c.type)) formulario[c.name] = c.value;
     Object.assign(formulario, selects(html));
 
-    const r1 = await this.postLogin(loginUrl, {
-      ...formulario,
-      [sm]: `${sm}|${nombreBoton}`,
-      [nombreEmail]: this.usuario,
-      [nombrePw]: this.password,
-      [nombreBoton]: boton?.value || "Aceptar",
-      __ASYNCPOST: "true",
-    });
-    let res = this.interpreta(r1, formulario);
+    const credenciales = { [nombreEmail]: this.usuario, [nombrePw]: this.password, [nombreBoton]: boton?.value || "Aceptar" };
+    // 1º como la web con JavaScript (postback asíncrono); si WodBuster lo rechaza, como un formulario clásico
+    let r1 = await this.postLogin(loginUrl, { ...formulario, [sm]: `${sm}|${nombreBoton}`, ...credenciales, __ASYNCPOST: "true" }, true);
+    if (r1.status === 400 || r1.status === 500) {
+      const previo = `postback asíncrono: HTTP ${r1.status} «${resumenTexto(r1.texto).slice(0, 120)}»`;
+      r1 = await this.postLogin(loginUrl, { ...formulario, ...credenciales }, false);
+      r1.previo = previo;
+    }
+    let res = this.interpreta(this.compruebaLogin(r1), formulario);
+    if (r1.location) res.redireccion = r1.location;
     if (res.html.includes("CtlConfiar")) {
       // Paso 2: "confiar en este dispositivo", para que la sesión dure
+      const ajax = !r1.previo;
       const r2 = await this.postLogin(loginUrl, {
         ...formulario,
-        [sm]: `${sm}|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro`,
+        ...(ajax ? { [sm]: `${sm}|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro`, __ASYNCPOST: "true" } : { "ctl00$ctl00$body$body$CtlConfiar$CtlSeguro": "" }),
         "ctl00$ctl00$body$body$CtlConfiar$dispositivo": "CtlSeguro",
-        __ASYNCPOST: "true",
-      });
-      res = this.interpreta(r2, formulario);
+      }, ajax);
+      res = this.interpreta(this.compruebaLogin(r2), formulario);
+      if (r2.location) res.redireccion = r2.location;
     }
     if (res.redireccion) {
       await this.pideSiguiendo(new URL(res.redireccion, loginUrl).toString()).then((x) => x.r.arrayBuffer().catch(() => {}));
@@ -358,21 +362,29 @@ export class WodBuster {
     return analizaPagina(await r.text(), r.status, url);
   }
 
-  private async postLogin(url: string, datos: Record<string, string>) {
-    const body = new URLSearchParams(datos);
-    const r = await this.pide(url, {
-      method: "POST", body, headers: {
-        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "X-MicrosoftAjax": "Delta=true", "X-Requested-With": "XMLHttpRequest",
-        "Origin": new URL(url).origin, "Referer": url, "Accept": "*/*",
-      },
-    });
-    if (r.status !== 200) {
-      const t = await r.text();
-      if (esBloqueo(r.status, t)) throw new WodBusterError(`WodBuster bloqueó el inicio de sesión (HTTP ${r.status}, protección anti-bots). No es un problema de tu contraseña.`);
-      throw new WodBusterError(`Login: WodBuster respondió HTTP ${r.status}`);
+  private async postLogin(url: string, datos: Record<string, string>, ajax: boolean): Promise<RespuestaLogin> {
+    const token = datos.__RequestVerificationToken;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/x-www-form-urlencoded" + (ajax ? "; charset=UTF-8" : ""),
+      "Origin": new URL(url).origin, "Referer": url,
+      "Accept": ajax ? "*/*" : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    };
+    if (ajax) {
+      headers["X-MicrosoftAjax"] = "Delta=true";
+      headers["X-Requested-With"] = "XMLHttpRequest";
+      if (token) headers["RequestVerificationToken"] = token;
     }
-    return r.text();
+    const r = await this.pide(url, { method: "POST", body: new URLSearchParams(datos), headers });
+    const loc = r.headers.get("Location") ?? undefined;
+    return { status: r.status, texto: await r.text().catch(() => ""), location: r.status >= 300 && r.status < 400 ? loc : undefined };
+  }
+
+  /** Errores HTTP del envío del login, con lo que dijo WodBuster para poder diagnosticarlo. */
+  private compruebaLogin(r: RespuestaLogin): string {
+    if (r.status === 200 || r.location) return r.texto;
+    if (esBloqueo(r.status, r.texto)) throw new WodBusterError(`WodBuster bloqueó el inicio de sesión (HTTP ${r.status}, protección anti-bots). No es un problema de tu contraseña.`);
+    const t = resumenTexto(r.texto).slice(0, 160);
+    throw new WodBusterError(`Login: WodBuster respondió HTTP ${r.status}${t ? ` «${t}»` : ""}${r.previo ? ` (antes, ${r.previo})` : ""}`);
   }
 
   private extraeIdAtleta(html: string) {

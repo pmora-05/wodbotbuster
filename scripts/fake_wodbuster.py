@@ -69,8 +69,12 @@ class WB(BaseHTTPRequestHandler):
             e["llamadas"] = ESTADO["llamadas"][-40:]
             return self.envia(200, json.dumps(e), ctype="application/json")
         if u.path == "/account/login.aspx":
-            return self.envia(200, '<form><input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />'
-                                   '<input type="hidden" id="__EVENTVALIDATION" value="ev"/><input id="CSRFToken" value="tok"/></form>')
+            return self.envia(200, '<form method="post" action="./login.aspx"><input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />'
+                                   '<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev"/>'
+                                   '<input type="hidden" name="CSRFToken" id="CSRFToken" value="tok"/>'
+                                   '<input name="ctl00$ctl00$body$body$CtlLogin$IoEmail" type="email"/>'
+                                   '<input name="ctl00$ctl00$body$body$CtlLogin$IoPassword" type="password"/>'
+                                   '<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$CtlAceptar" value="Aceptar"/></form>')
         if not self.logueado():
             return self.envia(302, headers={"Location": "/account/login.aspx"})
         if u.path == "/account/roadtobox.aspx":

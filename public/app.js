@@ -415,7 +415,8 @@ function vistaAjustes() {
         const r = await api("/probar", { method: "POST" });
         toast(`Conectado a ${r.boxUrl.replace(/^https?:\/\//, "")} · ${r.clasesHoy} clases hoy`);
         refresca().then(pinta);
-      }) }, "Probar conexión")),
+      }) }, "Probar conexión"),
+      h("button", { class: "btn", onclick: (e) => conCarga(e.target, diagnosticoLogin) }, "Diagnóstico del login")),
     h("p", { class: "ayuda" }, "Tu contraseña se guarda solo en tu copia de WodBot, en tu cuenta de Cloudflare. Nunca se muestra."),
 
     h("h2", {}, "¿Cuándo abre tu box las reservas?"),
@@ -468,6 +469,16 @@ function vistaAjustes() {
     h("div", { class: "botones" }, h("button", { class: "btn peligro", onclick: async () => { await api("/logout", { method: "POST" }).catch(() => {}); pintaLogin(); } }, "Cerrar sesión")),
     h("p", { class: "ayuda", style: "margin-top:24px" }, "WodBot no es una app oficial de WodBuster. Úsalo respetando las normas de tu box."),
   ];
+}
+
+async function diagnosticoLogin() {
+  const texto = JSON.stringify(await api("/diagnostico-login"), null, 1);
+  abreHoja("Diagnóstico del login", () => h("div", {},
+    h("p", { class: "ayuda", style: "margin:0 4px 10px" }, "Así ve WodBot la página de login de WodBuster. No incluye tu contraseña ni los valores de los campos. Cópialo y pásaselo a quien mantiene WodBot."),
+    h("pre", { style: "white-space:pre-wrap;word-break:break-all;font-size:12px;background:var(--superficie);border:1px solid var(--borde);border-radius:var(--radio-peq);padding:12px;max-height:50dvh;overflow:auto" }, texto),
+    h("div", { class: "botones" }, h("button", { class: "btn primario ancho", onclick: async () => {
+      try { await navigator.clipboard.writeText(texto); toast("Copiado"); } catch { toast("No se pudo copiar: selecciona el texto a mano", true); }
+    } }, "Copiar"))));
 }
 
 async function detectar() {

@@ -110,11 +110,46 @@ function esBloqueo(status: number, html: string): boolean {
     || /cf-chl-|challenge-platform|Just a moment\.\.\.|Attention Required! \| Cloudflare/i.test(html);
 }
 
-function valorInput(html: string, id: string): string | undefined {
-  const tag = new RegExp(`<input[^>]*\\b(?:id|name)\\s*=\\s*["']${id}["'][^>]*>`, "i").exec(html)?.[0];
-  if (!tag) return undefined;
-  const v = /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-  return (v ? (v[1] ?? v[2]) : "").replace(/&amp;/g, "&").replace(/&#43;/g, "+").replace(/&#x2B;/gi, "+").replace(/&#47;/g, "/").replace(/&#x2F;/gi, "/");
+interface Campo { tag: string; type: string; name: string; id: string; value: string }
+
+const decodifica = (v: string) => v.replace(/&amp;/g, "&").replace(/&#43;/g, "+").replace(/&#x2B;/gi, "+")
+  .replace(/&#47;/g, "/").replace(/&#x2F;/gi, "/").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+function atributo(tag: string, nombre: string): string | undefined {
+  const m = new RegExp(`\\s${nombre}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
+  return m ? decodifica(m[1] ?? m[2] ?? m[3] ?? "") : undefined;
+}
+
+/** Todos los campos <input>, <select>, <textarea> y <button> de la página. */
+export function campos(html: string): Campo[] {
+  const res: Campo[] = [];
+  for (const m of html.matchAll(/<(input|button|select|textarea)\b[^>]*>/gi)) {
+    const t = m[0];
+    res.push({
+      tag: m[1].toLowerCase(), type: (atributo(t, "type") ?? (m[1].toLowerCase() === "input" ? "text" : m[1])).toLowerCase(),
+      name: atributo(t, "name") ?? "", id: atributo(t, "id") ?? "", value: atributo(t, "value") ?? "",
+    });
+  }
+  return res;
+}
+
+const texto = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ")
+  .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+
+/** Resumen de una página (sin valores de los campos) para diagnosticar cambios en WodBuster. */
+export function analizaPagina(html: string, status: number, url: string) {
+  const u = new URL(url);
+  return {
+    status, url: u.host + u.pathname + u.search, bytes: html.length,
+    titulo: /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.replace(/\s+/g, " ").trim() ?? null,
+    bloqueoAntiBots: esBloqueo(status, html),
+    captcha: (/recaptcha|hcaptcha|turnstile|captcha/i.exec(html)?.[0]) ?? null,
+    formularios: [...html.matchAll(/<form\b[^>]*>/gi)].map((m) => ({ action: atributo(m[0], "action") ?? "", method: atributo(m[0], "method") ?? "", id: atributo(m[0], "id") ?? "" })),
+    campos: campos(html).map((c) => ({ tag: c.tag, type: c.type, name: c.name, id: c.id, largoValor: c.value.length })),
+    scripts: [...html.matchAll(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)/gi)].map((m) => m[1]).slice(0, 15),
+    refresco: /<meta[^>]+http-equiv=["']?refresh[^>]*>/i.exec(html)?.[0] ?? null,
+    texto: texto(html).slice(0, 700),
+  };
 }
 
 function valorAsync(texto: string, nombre: string): string {
@@ -192,21 +227,32 @@ export class WodBuster {
     if (esBloqueo(r0.status, html)) {
       throw new WodBusterError(`WodBuster bloqueó la conexión desde Cloudflare (HTTP ${r0.status}, protección anti-bots). No es un problema de tu contraseña.`);
     }
-    const vs = valorInput(html, "__VIEWSTATEC"), ev = valorInput(html, "__EVENTVALIDATION"), csrf = valorInput(html, "CSRFToken");
-    if (vs === undefined || ev === undefined || csrf === undefined) {
+    // Igual que el navegador: se envían todos los campos ocultos del formulario
+    const cs = campos(html);
+    const ocultos: Record<string, string> = {};
+    for (const c of cs) if (c.type === "hidden" && c.name) ocultos[c.name] = c.value;
+    const busca = (re: RegExp, tipo?: string) => cs.find((c) => re.test(c.name) || re.test(c.id) || (tipo && c.type === tipo && c.tag === "input"));
+    const campoPw = busca(/IoPassword/i, "password");
+    if (!campoPw) {
       const u = new URL(loginUrl);
       const titulo = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.replace(/\s+/g, " ").trim();
-      throw new WodBusterError(`WodBuster no devolvió el formulario de login (HTTP ${r0.status}, ${html.length} bytes, ${u.host}${u.pathname}${titulo ? `, «${titulo.slice(0, 80)}»` : ""}). Puede ser una protección anti-bots o un cambio en su web.`);
+      const captcha = /recaptcha|hcaptcha|turnstile/i.exec(html)?.[0];
+      throw new WodBusterError(`WodBuster no devolvió el formulario de login (HTTP ${r0.status}, ${html.length} bytes, ${u.host}${u.pathname}${titulo ? `, «${titulo.slice(0, 80)}»` : ""}${captcha ? `, captcha: ${captcha}` : ""}). Pulsa «Diagnóstico del login» en Ajustes y pásale el resultado a quien mantiene WodBot.`);
     }
-    const r1 = await this.postLogin(loginUrl, vs, ev, csrf, {
-      "ctl00$ctl00$body$ctl00": "ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLogin$CtlAceptar",
-      "ctl00$ctl00$body$body$CtlLogin$IoTri": "",
-      "ctl00$ctl00$body$body$CtlLogin$IoTrg": "",
-      "ctl00$ctl00$body$body$CtlLogin$IoTra": "",
-      "ctl00$ctl00$body$body$CtlLogin$IoEmail": this.usuario,
-      "ctl00$ctl00$body$body$CtlLogin$IoPassword": this.password,
-      "ctl00$ctl00$body$body$CtlLogin$cIoUid": "",
-      "ctl00$ctl00$body$body$CtlLogin$CtlAceptar": "Aceptar\n",
+    const campoEmail = busca(/IoEmail/i, "email") ?? cs.find((c) => c.tag === "input" && c.type === "text" && /mail|user|usuario/i.test(c.name + c.id));
+    const boton = cs.find((c) => /CtlAceptar/i.test(c.name)) ?? cs.find((c) => (c.type === "submit") && c.name);
+    const nombreEmail = campoEmail?.name || "ctl00$ctl00$body$body$CtlLogin$IoEmail";
+    const nombrePw = campoPw.name || "ctl00$ctl00$body$body$CtlLogin$IoPassword";
+    const nombreBoton = boton?.name || "ctl00$ctl00$body$body$CtlLogin$CtlAceptar";
+    const gestorScript = nombreBoton.includes("$body$body$") ? "ctl00$ctl00$body$ctl00" : null;
+    const csrf = ocultos.CSRFToken ?? "";
+    const r1 = await this.postLogin(loginUrl, {
+      __EVENTTARGET: "", __EVENTARGUMENT: "", __VIEWSTATE: "", ...ocultos,
+      ...(gestorScript ? { [gestorScript]: `${gestorScript}|${nombreBoton}`, __ASYNCPOST: "true" } : {}),
+      ...Object.fromEntries(cs.filter((c) => c.tag === "input" && c.name && ["text", "email"].includes(c.type) && c.name !== nombreEmail).map((c) => [c.name, c.value])),
+      [nombreEmail]: this.usuario,
+      [nombrePw]: this.password,
+      [nombreBoton]: boton?.value || "Aceptar\n",
     });
     if (esBloqueo(200, r1)) throw new WodBusterError("WodBuster bloqueó el inicio de sesión (protección anti-bots). No es un problema de tu contraseña.");
     if (r1.includes('class="Warning"')) {
@@ -215,7 +261,9 @@ export class WodBuster {
     }
     if (r1.includes("__VIEWSTATEC")) {
       // Paso 2: "confiar en este dispositivo", para que la sesión dure
-      await this.postLogin(loginUrl, valorAsync(r1, "__VIEWSTATEC"), valorAsync(r1, "__EVENTVALIDATION"), csrf, {
+      await this.postLogin(loginUrl, {
+        CSRFToken: csrf, __EVENTTARGET: "", __EVENTARGUMENT: "", __VIEWSTATE: "", __ASYNCPOST: "true",
+        __VIEWSTATEC: valorAsync(r1, "__VIEWSTATEC"), __EVENTVALIDATION: valorAsync(r1, "__EVENTVALIDATION"),
         "ctl00$ctl00$body$ctl00": "ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro",
         "ctl00$ctl00$body$body$CtlConfiar$dispositivo": "CtlSeguro",
       });
@@ -241,11 +289,14 @@ export class WodBuster {
     throw new WodBusterError("No pude averiguar tu box automáticamente (¿tienes varios?). Escribe su dirección.");
   }
 
-  private async postLogin(url: string, vs: string, ev: string, csrf: string, extra: Record<string, string>) {
-    const body = new URLSearchParams({
-      CSRFToken: csrf, __EVENTTARGET: "", __EVENTARGUMENT: "", __VIEWSTATEC: vs, __VIEWSTATE: "",
-      __EVENTVALIDATION: ev, __ASYNCPOST: "true", ...extra,
-    });
+  /** Página de login resumida, para diagnosticar (no envía credenciales). */
+  async diagnosticoLogin() {
+    const { r, url } = await this.pideSiguiendo(`${this.origin}/account/login.aspx`);
+    return analizaPagina(await r.text(), r.status, url);
+  }
+
+  private async postLogin(url: string, datos: Record<string, string>) {
+    const body = new URLSearchParams(datos);
     const r = await this.pide(url, { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
     if (r.status !== 200) {
       const t = await r.text();

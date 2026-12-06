@@ -115,7 +115,7 @@ class WB(BaseHTTPRequestHandler):
             if b.get("ctl00$ctl00$body$body$CtlLogin$IoPassword") != "bien":
                 return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div class="Warning">Usuario o contraseña incorrectos</div>'),
                                              ("hiddenField", "__EVENTVALIDATION", "ev-err")), ctype="text/plain")
-            return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div id="CtlConfiar">¿Confías en este dispositivo?</div>'),
+            return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div id="body_body_CtlConfiar">¿Confías en este dispositivo?<input type="submit" name="ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro" value="No" /><input type="submit" name="ctl00$ctl00$body$body$CtlConfiar$CtlSeguro" value="Sí" /></div>'),
                                          ("hiddenField", "__VIEWSTATEC", "vs2"), ("hiddenField", "__EVENTVALIDATION", "ev2")), ctype="text/plain")
         if sm.endswith("CtlConfiar$CtlSeguro") and b.get("__VIEWSTATEC") == "vs2":
             return self.envia(200, delta(("pageRedirect", "", "%2fuser%2f")), headers={"Set-Cookie": "sid=ok; Path=/"}, ctype="text/plain")

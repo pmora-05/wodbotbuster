@@ -43,7 +43,7 @@ describe("login en WodBuster", () => {
   it("envía el formulario como el navegador y completa «confiar en este dispositivo»", async () => {
     const f = simula([
       [200, PAGINA, { "Set-Cookie": "__RequestVerificationToken=c; Path=/" }],
-      [200, delta(["updatePanel", "p", '<div id="CtlConfiar">¿Confías?</div>'], ["hiddenField", "__VIEWSTATEC", "vs2"], ["hiddenField", "__EVENTVALIDATION", "ev2"])],
+      [200, delta(["updatePanel", "p", '<div id="body_body_CtlConfiar">¿Confías?<input type="submit" name="ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro" value="No" /><input type="submit" name="ctl00$ctl00$body$body$CtlConfiar$CtlSeguro" value="Sí" /></div>'], ["hiddenField", "__VIEWSTATEC", "vs2"], ["hiddenField", "__EVENTVALIDATION", "ev2"])],
       [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
       [200, "inicio"],                                      // sigue la redirección
       [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'], // box/user/
@@ -67,6 +67,8 @@ describe("login en WodBuster", () => {
     expect(p2.get("__VIEWSTATEC")).toBe("vs2");
     expect(p2.get("__RequestVerificationToken")).toBe("tok");
     expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p2.get("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro")).toBe("Sí");
+    expect(p2.has("ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro")).toBe(false);
     expect(f.mock.calls[3][0]).toBe("https://wodbuster.com/user/");
     expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
   });
@@ -95,6 +97,29 @@ describe("login en WodBuster", () => {
   it("si los dos envíos fallan, el error incluye lo que dijo WodBuster", async () => {
     simula([[200, PAGINA], [400, "<h2>Bad Request</h2>"], [400, "<title>Error</title><p>The anti-forgery token could not be decrypted</p>"]]);
     await expect(wb().login()).rejects.toThrow(/HTTP 400 «.*anti-forgery token.*» \(antes, postback asíncrono: HTTP 400 «Bad Request»\)/);
+  });
+
+  it("usa enlaces __doPostBack y sigue aunque el paso de confiar falle si ya hay sesión", async () => {
+    const panel = `<div id="CtlConfiar"><a href="javascript:__doPostBack(&#39;ctl00$ctl00$body$body$CtlConfiar$lnkSi&#39;,&#39;&#39;)">Confiar</a></div>`;
+    const f = simula([
+      [200, PAGINA],
+      [200, delta(["updatePanel", "p", panel]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
+      [400, '{"subject":"No hemos podido atender tu solicitud","body":"Por favor int&#233;ntalo"}'],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
+    ]);
+    const w = wb();
+    await w.login();
+    const p2 = enviado(f, 2);
+    expect(p2.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$lnkSi");
+    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$lnkSi");
+    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("si falla el paso de confiar y no hay sesión, lo explica", async () => {
+    const panel = '<div id="CtlConfiar"><input type="submit" name="a$CtlConfiar$CtlSeguro" value="Sí" /></div>';
+    simula([[200, PAGINA], [200, delta(["updatePanel", "p", panel])], [400, '{"subject":"No hemos podido atender tu solicitud","body":"Por favor int&#233;ntalo"}'],
+      [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA]]);
+    await expect(wb().login()).rejects.toThrow(/Paso «confiar en el dispositivo» \(CtlSeguro.*HTTP 400.*inténtalo/);
   });
 
   it("muestra el aviso de WodBuster si rechaza las credenciales", async () => {

@@ -136,7 +136,23 @@ export function campos(html: string): Campo[] {
 }
 
 const texto = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ")
-  .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+  .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+  .replace(/\s+/g, " ").trim();
+
+/** Botón de "confiar en este dispositivo" que WodBuster muestra tras el login (botón o enlace __doPostBack). */
+export function botonConfiar(html: string): { name: string; value: string; postBack: boolean; argumento: string; controles: string[] } | null {
+  const opciones: { name: string; value: string; postBack: boolean; argumento: string }[] = [];
+  for (const c of campos(html)) {
+    if (c.name && (c.type === "submit" || c.type === "image" || (c.tag === "button" && c.type !== "button"))) opciones.push({ name: c.name, value: c.value, postBack: false, argumento: "" });
+  }
+  const h = html.replace(/&#39;|&quot;/g, "'");
+  for (const m of h.matchAll(/__doPostBack\(\s*'([^']+)'\s*,\s*'([^']*)'/g)) opciones.push({ name: m[1], value: "", postBack: true, argumento: m[2] });
+  const no = /No(Seguro|Confi|Fiable)|Publico|Cancel|Cerrar|Idioma|FireBase/i;
+  const elegido = opciones.find((o) => /Seguro|Confi|Trust|Recordar/i.test(o.name) && !no.test(o.name))
+    ?? opciones.find((o) => /CtlConfiar/i.test(o.name) && !no.test(o.name));
+  return elegido ? { ...elegido, controles: opciones.map((o) => o.name.split("$").slice(-2).join("$")) } : null;
+}
 
 /** Resumen de una página (sin valores de los campos) para diagnosticar cambios en WodBuster. */
 export function analizaPagina(html: string, status: number, url: string) {
@@ -290,29 +306,38 @@ export class WodBuster {
     }
     let res = this.interpreta(this.compruebaLogin(r1), formulario);
     if (r1.location) res.redireccion = r1.location;
-    if (res.html.includes("CtlConfiar")) {
-      // Paso 2: "confiar en este dispositivo", para que la sesión dure
+    let fallo2 = "";
+    const confiar = res.html.includes("CtlConfiar") ? botonConfiar(res.html) : null;
+    if (confiar) {
+      // Paso 2: "confiar en este dispositivo", para que la sesión dure. Si falla, se sigue: puede que ya haya sesión.
       const ajax = !r1.previo;
-      const r2 = await this.postLogin(loginUrl, {
-        ...formulario,
-        ...(ajax ? { [sm]: `${sm}|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro`, __ASYNCPOST: "true" } : { "ctl00$ctl00$body$body$CtlConfiar$CtlSeguro": "" }),
-        "ctl00$ctl00$body$body$CtlConfiar$dispositivo": "CtlSeguro",
-      }, ajax);
-      res = this.interpreta(this.compruebaLogin(r2), formulario);
-      if (r2.location) res.redireccion = r2.location;
+      for (const c of campos(res.html)) if (c.name && c.tag === "input" && ["hidden", "text"].includes(c.type)) formulario[c.name] = c.value;
+      const datos: Record<string, string> = { ...formulario };
+      if (confiar.postBack) { datos.__EVENTTARGET = confiar.name; datos.__EVENTARGUMENT = confiar.argumento; } else datos[confiar.name] = confiar.value;
+      if (ajax) { datos[sm] = `${sm}|${confiar.name}`; datos.__ASYNCPOST = "true"; }
+      try {
+        const r2 = await this.postLogin(loginUrl, datos, ajax);
+        res = this.interpreta(this.compruebaLogin(r2), formulario);
+        if (r2.location) res.redireccion = r2.location;
+      } catch (e) {
+        if (e instanceof LoginError) throw e;
+        fallo2 = ` Paso «confiar en el dispositivo» (${confiar.name.split("$").pop()}; controles: ${confiar.controles.join(", ")}): ${(e as Error).message}`;
+      }
+    } else if (res.html.includes("CtlConfiar")) {
+      fallo2 = ` WodBuster pidió confirmar el dispositivo pero no encontré el botón (controles: ${campos(res.html).map((c) => c.name || c.id).filter(Boolean).join(", ").slice(0, 200)}).`;
     }
     if (res.redireccion) {
       await this.pideSiguiendo(new URL(res.redireccion, loginUrl).toString()).then((x) => x.r.arrayBuffer().catch(() => {}));
     }
 
-    if (!this.boxUrl) this.boxUrl = await this.detectaBox();
+    if (!this.boxUrl) this.boxUrl = await this.detectaBox(fallo2);
     let { r, url } = await this.pideSiguiendo(`${this.boxUrl}/user/`);
     if (url.toLowerCase().includes("login")) {
       await r.arrayBuffer().catch(() => {});
       await this.pideSiguiendo(`${this.origin}/account/roadtobox.aspx`).then((x) => x.r.arrayBuffer().catch(() => {}));
       ({ r, url } = await this.pideSiguiendo(`${this.boxUrl}/user/`));
       if (url.toLowerCase().includes("login")) {
-        throw new LoginError(`WodBuster no confirmó el inicio de sesión, o no tienes acceso a ${new URL(this.boxUrl).host}. ${this.respuestaLogin}`);
+        throw new LoginError(`WodBuster no confirmó el inicio de sesión, o no tienes acceso a ${new URL(this.boxUrl).host}. ${this.respuestaLogin}${fallo2}`);
       }
     }
     this.extraeIdAtleta(await r.text());
@@ -346,13 +371,13 @@ export class WodBuster {
   }
 
   /** Si el usuario solo tiene un box, WodBuster redirige a él. */
-  async detectaBox(): Promise<string> {
+  async detectaBox(extra = ""): Promise<string> {
     const r = await this.pide(`${this.origin}/account/roadtobox.aspx`);
     await r.arrayBuffer().catch(() => {});
     const loc = r.headers.get("Location") ?? "";
     const i = loc.indexOf("/user");
     if (r.status >= 300 && r.status < 400 && i > 0 && !loc.includes("login")) return new URL(loc.slice(0, i), this.origin).toString().replace(/\/+$/, "");
-    if (loc.toLowerCase().includes("login")) throw new LoginError(`WodBuster no confirmó el inicio de sesión. ${this.respuestaLogin}`);
+    if (loc.toLowerCase().includes("login")) throw new LoginError(`WodBuster no confirmó el inicio de sesión. ${this.respuestaLogin}${extra}`);
     throw new WodBusterError("No pude averiguar tu box automáticamente (¿tienes varios?). Escribe su dirección en Ajustes.");
   }
 

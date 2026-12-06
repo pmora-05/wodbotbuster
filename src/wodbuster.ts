@@ -111,8 +111,10 @@ function esBloqueo(status: number, html: string): boolean {
 }
 
 function valorInput(html: string, id: string): string | undefined {
-  const tag = new RegExp(`<input[^>]*id="${id}"[^>]*>`, "i").exec(html)?.[0];
-  return tag ? /value="([^"]*)"/i.exec(tag)?.[1]?.replace(/&amp;/g, "&").replace(/&#43;/g, "+") : undefined;
+  const tag = new RegExp(`<input[^>]*\\b(?:id|name)\\s*=\\s*["']${id}["'][^>]*>`, "i").exec(html)?.[0];
+  if (!tag) return undefined;
+  const v = /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+  return (v ? (v[1] ?? v[2]) : "").replace(/&amp;/g, "&").replace(/&#43;/g, "+").replace(/&#x2B;/gi, "+").replace(/&#47;/g, "/").replace(/&#x2F;/gi, "/");
 }
 
 function valorAsync(texto: string, nombre: string): string {
@@ -184,15 +186,17 @@ export class WodBuster {
   async login(): Promise<void> {
     if (!this.usuario || !this.password) throw new LoginError("Faltan el usuario o la contraseña de WodBuster");
     this.cookies.lista = [];
-    const loginUrl = `${this.origin}/account/login.aspx`;
-    const r0 = await this.pide(loginUrl);
+    // WodBuster puede redirigir la página de login (otra dirección, parámetros...): hay que seguirla
+    const { r: r0, url: loginUrl } = await this.pideSiguiendo(`${this.origin}/account/login.aspx`);
     const html = await r0.text();
     if (esBloqueo(r0.status, html)) {
       throw new WodBusterError(`WodBuster bloqueó la conexión desde Cloudflare (HTTP ${r0.status}, protección anti-bots). No es un problema de tu contraseña.`);
     }
     const vs = valorInput(html, "__VIEWSTATEC"), ev = valorInput(html, "__EVENTVALIDATION"), csrf = valorInput(html, "CSRFToken");
     if (vs === undefined || ev === undefined || csrf === undefined) {
-      throw new WodBusterError(`WodBuster no devolvió el formulario de login (HTTP ${r0.status}, ${html.length} bytes). Puede ser una protección anti-bots o un cambio en su web.`);
+      const u = new URL(loginUrl);
+      const titulo = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.replace(/\s+/g, " ").trim();
+      throw new WodBusterError(`WodBuster no devolvió el formulario de login (HTTP ${r0.status}, ${html.length} bytes, ${u.host}${u.pathname}${titulo ? `, «${titulo.slice(0, 80)}»` : ""}). Puede ser una protección anti-bots o un cambio en su web.`);
     }
     const r1 = await this.postLogin(loginUrl, vs, ev, csrf, {
       "ctl00$ctl00$body$ctl00": "ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLogin$CtlAceptar",

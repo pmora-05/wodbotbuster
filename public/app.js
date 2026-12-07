@@ -525,7 +525,7 @@ function vistaAjustes() {
     h("div", { class: "botones" }, guardaBtn(() => guardar({ config: { intervaloVigilanciaS: c.intervaloVigilanciaS, listaEspera: c.listaEspera } }))),
 
     h("h2", {}, "Vigilar sin dispositivo encendido"),
-    h("p", { class: "ayuda" }, "Un servicio gratuito (por ejemplo cron-job.org) puede llamar al bot cada minuto; en cada llamada el bot vigila unos 25 s. Primero comprueba si WodBuster lo deja pasar: crea en ese servicio una tarea con la «URL de prueba», pulsa «Test run» y mira la respuesta: «HTTP 200» = funciona; «desafío anti-bots» = WodBuster lo bloquea. Si funciona, crea la tarea de verdad con la «URL del bot», cada minuto y con el tiempo de espera máximo (30 s). La URL del bot lleva una clave: no la compartas."),
+    h("p", { class: "ayuda" }, "Prueba con la app Atajos del iPhone: crea un atajo con la acción «Obtener contenido de URL», pega la «URL de prueba» y ejecútalo. «HTTP 200» = WodBuster deja pasar llamadas que no vienen de un navegador; «desafío anti-bots» = no las deja. La «URL del bot» hace que el bot vigile unos 25 s en cada llamada; lleva una clave: no la compartas."),
     h("div", { class: "botones" },
       h("button", { class: "btn", onclick: () => copia(`${location.origin}/api/sondeo-publico`) }, "Copiar URL de prueba"),
       h("button", { class: "btn", onclick: (e) => conCarga(e.target, async () => copia((await api("/enlace-externo")).url)) }, "Copiar URL del bot")),

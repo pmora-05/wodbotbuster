@@ -140,17 +140,40 @@ const texto = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
   .replace(/\s+/g, " ").trim();
 
+/** Opción "Recordar este dispositivo" (radio con autopostback) del paso de confiar. */
+export function opcionRecordar(html: string): { name: string; campo: string; value: string } | null {
+  const radios = [...html.matchAll(/<input\b[^>]*>/gi)].filter((m) => (atributo(m[0], "type") ?? "").toLowerCase() === "radio")
+    .map((m) => {
+      const t = m[0], despues = texto(html.slice(m.index! + t.length).split(/<input\b/i)[0]).slice(0, 60);
+      const id = atributo(t, "id") ?? "", name = atributo(t, "name") ?? "", value = atributo(t, "value") ?? "";
+      const label = (id ? texto(new RegExp(`<label[^>]*for=["']${id.replace(/[$]/g, "\\$&")}["'][^>]*>([\\s\\S]*?)</label>`, "i").exec(html)?.[1] ?? "") : "") || despues;
+      const onclick = (atributo(t, "onclick") ?? "").replace(/&#39;|&quot;/g, "'").replace(/\\'/g, "'");
+      const destino = /__doPostBack\(\s*'([^']+)'/.exec(onclick)?.[1];
+      return { name, value, id, label, destino };
+    }).filter((r) => r.name && /dispositivo|Confiar/i.test(r.name));
+  if (!radios.length) return null;
+  const no = /\bNo\b|NoSeguro|NoRecordar|NoConfi/i;
+  const r = radios.find((x) => /Recordar|Seguro|Confi|S[ií]\b/i.test(x.label + " " + x.value + " " + x.id) && !no.test(x.label + " " + x.value + " " + x.id)) ?? radios[0];
+  // Destino del postback: el del onclick o el UniqueID del radio (contenedor + id del control, que es su value)
+  const destino = r.destino ?? (r.value ? r.name.replace(/[^$]+$/, r.value) : r.name);
+  return { name: destino, campo: r.name, value: r.value };
+}
+
 /** Botón de "confiar en este dispositivo" que WodBuster muestra tras el login (botón o enlace __doPostBack). */
-export function botonConfiar(html: string): { name: string; value: string; postBack: boolean; argumento: string; controles: string[] } | null {
+export function botonConfiar(html: string): { name: string; value: string; postBack: boolean; argumento: string; controles: string[]; campo?: string } | null {
   const opciones: { name: string; value: string; postBack: boolean; argumento: string }[] = [];
   for (const c of campos(html)) {
     if (c.name && (c.type === "submit" || c.type === "image" || (c.tag === "button" && c.type !== "button"))) opciones.push({ name: c.name, value: c.value, postBack: false, argumento: "" });
   }
-  const h = html.replace(/&#39;|&quot;/g, "'");
+  const h = html.replace(/&#39;|&quot;/g, "'").replace(/\\'/g, "'");
   for (const m of h.matchAll(/__doPostBack\(\s*'([^']+)'\s*,\s*'([^']*)'/g)) opciones.push({ name: m[1], value: "", postBack: true, argumento: m[2] });
   const no = /No(Seguro|Confi|Fiable)|Publico|Cancel|Cerrar|Idioma|FireBase/i;
   const elegido = opciones.find((o) => /Seguro|Confi|Trust|Recordar/i.test(o.name) && !no.test(o.name))
     ?? opciones.find((o) => /CtlConfiar/i.test(o.name) && !no.test(o.name));
+  const radio = opcionRecordar(html);
+  if (radio) {
+    return { ...radio, postBack: true, argumento: "", value: radio.value, controles: [radio.campo.split("$").pop() + "=" + radio.value] };
+  }
   return elegido ? { ...elegido, controles: opciones.map((o) => o.name.split("$").slice(-2).join("$")) } : null;
 }
 
@@ -314,6 +337,7 @@ export class WodBuster {
       for (const c of campos(res.html)) if (c.name && c.tag === "input" && ["hidden", "text"].includes(c.type)) formulario[c.name] = c.value;
       const datos: Record<string, string> = { ...formulario };
       if (confiar.postBack) { datos.__EVENTTARGET = confiar.name; datos.__EVENTARGUMENT = confiar.argumento; } else datos[confiar.name] = confiar.value;
+      if (confiar.campo) datos[confiar.campo] = confiar.value;
       if (ajax) { datos[sm] = `${sm}|${confiar.name}`; datos.__ASYNCPOST = "true"; }
       try {
         const r2 = await this.postLogin(loginUrl, datos, ajax);

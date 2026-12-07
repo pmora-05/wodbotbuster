@@ -122,6 +122,33 @@ describe("login en WodBuster", () => {
     await expect(wb().login()).rejects.toThrow(/Paso «confiar en el dispositivo» \(CtlSeguro.*HTTP 400.*inténtalo/);
   });
 
+  it("marca «Recordar este dispositivo» cuando el paso de confiar son opciones (radio)", async () => {
+    const panel = `<div id="body_body_CtlConfiar"><p>¿Quieres recordar este dispositivo?</p>
+<span><input id="body_body_CtlConfiar_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlSeguro">✅ Recordar este dispositivo</label></span>
+<span><input id="body_body_CtlConfiar_CtlNoSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlNoSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlNoSeguro">🔒 No recordar</label></span></div>`;
+    const f = simula([
+      [200, PAGINA],
+      [200, delta(["updatePanel", "p", panel], ["hiddenField", "__VIEWSTATEC", "vs2"])],
+      [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
+      [200, "inicio"],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
+    ]);
+    const w = wb();
+    await w.login();
+    const p2 = enviado(f, 2);
+    expect(p2.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p2.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo")).toBe("CtlSeguro");
+    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p2.get("__VIEWSTATEC")).toBe("vs2");
+    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("radios sin onclick ni label: elige la primera opción y deduce el destino", async () => {
+    const { opcionRecordar } = await import("../src/wodbuster");
+    const html = '<input type="radio" name="a$CtlConfiar$dispositivo" value="rbRecordar" /> Recordar <input type="radio" name="a$CtlConfiar$dispositivo" value="rbNoRecordar" /> No recordar';
+    expect(opcionRecordar(html)).toEqual({ name: "a$CtlConfiar$rbRecordar", campo: "a$CtlConfiar$dispositivo", value: "rbRecordar" });
+  });
+
   it("muestra el aviso de WodBuster si rechaza las credenciales", async () => {
     simula([[200, PAGINA], [200, delta(["updatePanel", "p", '<div class="Warning">Usuario o contraseña incorrectos</div>'])]]);
     await expect(wb().login()).rejects.toThrow("«Usuario o contraseña incorrectos»");

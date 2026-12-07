@@ -119,6 +119,11 @@ function paraVigilante(recordar = true) {
 
 document.addEventListener("visibilitychange", () => { if (vigilante.trabajador) mantenPantalla(); });
 
+async function copia(texto) {
+  try { await navigator.clipboard.writeText(texto); toast("Copiada"); }
+  catch { prompt("Copia esta dirección:", texto); }
+}
+
 function toast(msg, error = false) {
   const t = document.getElementById("toast");
   t.textContent = msg;
@@ -518,6 +523,13 @@ function vistaAjustes() {
     }) }, "Probar la vigilancia")),
     h("p", { class: "ayuda" }, "Cuanto más bajo, antes cogerás una plaza que se libere, pero más veces se consulta WodBuster. Recomendado 3 s. Si WodBuster rechaza consultas (403), el bot va algo más despacio un rato y luego recupera el ritmo solo."),
     h("div", { class: "botones" }, guardaBtn(() => guardar({ config: { intervaloVigilanciaS: c.intervaloVigilanciaS, listaEspera: c.listaEspera } }))),
+
+    h("h2", {}, "Vigilar sin dispositivo encendido"),
+    h("p", { class: "ayuda" }, "Un servicio gratuito (por ejemplo cron-job.org) puede llamar al bot cada minuto; en cada llamada el bot vigila unos 25 s. Primero comprueba si WodBuster lo deja pasar: crea en ese servicio una tarea con la «URL de prueba», pulsa «Test run» y mira la respuesta: «HTTP 200» = funciona; «desafío anti-bots» = WodBuster lo bloquea. Si funciona, crea la tarea de verdad con la «URL del bot», cada minuto y con el tiempo de espera máximo (30 s). La URL del bot lleva una clave: no la compartas."),
+    h("div", { class: "botones" },
+      h("button", { class: "btn", onclick: () => copia(`${location.origin}/api/sondeo-publico`) }, "Copiar URL de prueba"),
+      h("button", { class: "btn", onclick: (e) => conCarga(e.target, async () => copia((await api("/enlace-externo")).url)) }, "Copiar URL del bot")),
+    est.latidoExterno ? h("p", { class: "ayuda" }, `Última llamada externa: ${new Date(est.latidoExterno).toLocaleString("es-ES")}`) : null,
 
     h("h2", {}, "Avisos por email"),
     h("div", { class: "lista" },

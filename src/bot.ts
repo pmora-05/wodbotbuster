@@ -571,7 +571,7 @@ export class BotDO extends DurableObject<Env> {
     if (ap.modo === "diaria") c.apertura = { modo: "diaria", hora: normalizaHora(ap.hora) };
     else if (ap.modo === "semanal") c.apertura = { modo: "semanal", dia: Math.min(6, Math.max(0, +ap.dia)), hora: normalizaHora(ap.hora) };
     else c.apertura = { modo: "antelacion", dias: Math.min(30, Math.max(0, +ap.dias)), hora: ap.hora ? normalizaHora(ap.hora) : null };
-    c.intervaloVigilanciaS = Math.min(600, Math.max(10, +c.intervaloVigilanciaS || 15));
+    c.intervaloVigilanciaS = Math.min(600, Math.max(2, +c.intervaloVigilanciaS || 5));
     c.ventanaReintentoS = Math.min(600, Math.max(10, +c.ventanaReintentoS || 120));
     c.adelantoMs = Math.min(2000, Math.max(0, +c.adelantoMs || 0));
     c.limiteCancelacionH = Math.max(0, +c.limiteCancelacionH || 0);

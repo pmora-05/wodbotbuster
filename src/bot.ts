@@ -38,7 +38,7 @@ export class BotDO extends DurableObject<Env> {
   // ------------------------------------------------------------------ almacenamiento
   private async config(): Promise<Config> {
     const c = { ...CONFIG_INICIAL, ...((await this.ctx.storage.get<Config>("config")) ?? {}) };
-    c.intervaloVigilanciaS = Math.min(600, Math.max(8, +c.intervaloVigilanciaS || 15)); // más rápido, WodBuster bloquea
+    c.intervaloVigilanciaS = Math.min(600, Math.max(3, +c.intervaloVigilanciaS || 5)); // más rápido, WodBuster bloquea
     return c;
   }
   private async secretos(): Promise<Secretos> {
@@ -47,6 +47,14 @@ export class BotDO extends DurableObject<Env> {
 
   private marca(k: string, v = "1") {
     this.sql.exec("INSERT OR REPLACE INTO marcas (k, v, ts) VALUES (?, ?, ?)", k, v, Date.now());
+  }
+  /** Hace cuántos ms se puso la marca (Infinity si no existe). */
+  private edadMarca(k: string): number {
+    const r = this.sql.exec<{ ts: number }>("SELECT ts FROM marcas WHERE k = ?", k).toArray();
+    return r.length ? Date.now() - r[0].ts : Infinity;
+  }
+  private borraMarca(k: string) {
+    this.sql.exec("DELETE FROM marcas WHERE k = ?", k);
   }
   private tieneMarca(k: string): string | null {
     const r = this.sql.exec<{ v: string }>("SELECT v FROM marcas WHERE k = ?", k).toArray();
@@ -184,8 +192,8 @@ export class BotDO extends DurableObject<Env> {
     if (e instanceof SinPresupuesto) return;
     if (e instanceof Bloqueo && origen === "navegador") {
       const cfg = await this.config();
-      await this.ctx.storage.put("proxVigilancia", Date.now() + Math.max(10, cfg.intervaloVigilanciaS) * 1000);
-      this.log("aviso", `${e.message}. Reintento en ${Math.max(10, cfg.intervaloVigilanciaS)} s.`);
+      await this.ctx.storage.put("proxVigilancia", Date.now() + Math.max(5, cfg.intervaloVigilanciaS) * 1000);
+      this.log("aviso", `${e.message}. Reintento en ${Math.max(5, cfg.intervaloVigilanciaS)} s.`);
       return;
     }
     if (e instanceof Bloqueo) {
@@ -273,6 +281,16 @@ export class BotDO extends DurableObject<Env> {
     const t0 = Date.now();
     const r = await wb.reservar(clase, mover);
     if (r.ok) {
+      // Comprobar en WodBuster que de verdad aparece reservada antes de darlo por hecho
+      try {
+        const ahora = buscaClase(await wb.dia(o.fecha), o);
+        if (ahora && !ahora.reservada) {
+          this.log("aviso", `WodBuster respondió OK pero ${describe(o)} no aparece reservada: reintento`);
+          return "reintentar";
+        }
+      } catch (e) {
+        if (e instanceof Bloqueo || e instanceof SinPresupuesto) throw e;
+      }
       this.marca(`reservada:${o.clave}`);
       const lim = local(limiteCancelacion(cfg, o.fecha, o.hora), cfg.zona);
       const evento: Evento = origen === "vigilancia" ? "plaza" : "reserva";
@@ -437,7 +455,13 @@ export class BotDO extends DurableObject<Env> {
           this.marca(`vista:${o.clave}`);
           continue;
         }
-        if (this.tieneMarca(`reservada:${o.clave}`) && !this.tieneMarca(`vista:${o.clave}`)) continue; // recién reservada
+        // Manda lo que dice WodBuster, no lo que el bot cree: si no aparece como reservada, no lo está
+        // (solo se espera 1 min tras reservar, por si WodBuster tarda en reflejarlo)
+        if (this.tieneMarca(`reservada:${o.clave}`) && !this.tieneMarca(`vista:${o.clave}`)) {
+          if (this.edadMarca(`reservada:${o.clave}`) < 60_000) continue;
+          this.borraMarca(`reservada:${o.clave}`);
+          this.log("aviso", `WodBuster no muestra reservada ${clase.nombre} ${fechaCorta(o.fecha)} ${hhmm(o.hora)}: sigo intentándolo`);
+        }
         if (this.tieneMarca(`vista:${o.clave}`)) {
           // La vimos reservada y ya no lo está: la cancelaste tú. No la volvemos a coger.
           this.marca(`cancelada:${o.clave}`);
@@ -695,7 +719,7 @@ export class BotDO extends DurableObject<Env> {
     if (ap.modo === "diaria") c.apertura = { modo: "diaria", hora: normalizaHora(ap.hora) };
     else if (ap.modo === "semanal") c.apertura = { modo: "semanal", dia: Math.min(6, Math.max(0, +ap.dia)), hora: normalizaHora(ap.hora) };
     else c.apertura = { modo: "antelacion", dias: Math.min(30, Math.max(0, +ap.dias)), hora: ap.hora ? normalizaHora(ap.hora) : null };
-    c.intervaloVigilanciaS = Math.min(600, Math.max(8, +c.intervaloVigilanciaS || 15));
+    c.intervaloVigilanciaS = Math.min(600, Math.max(3, +c.intervaloVigilanciaS || 5));
     c.ventanaReintentoS = Math.min(600, Math.max(10, +c.ventanaReintentoS || 120));
     c.adelantoMs = Math.min(2000, Math.max(0, +c.adelantoMs || 0));
     c.limiteCancelacionH = Math.max(0, +c.limiteCancelacionH || 0);

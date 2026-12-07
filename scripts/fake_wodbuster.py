@@ -93,6 +93,8 @@ class WB(BaseHTTPRequestHandler):
                     ok, msg = False, "La reserva todavía no está disponible"
                 elif cid % 10 == 3 and ESTADO["plazas_libres_20"] <= 0:
                     ok, msg = False, "La clase está completa"
+                elif ESTADO.get("inscribir_falso"):
+                    ESTADO["inscribir_falso"] = False  # responde OK pero no reserva (una vez)
                 else:
                     ESTADO["reservas"][f"{tk}:{cid}"] = True
                     if cid % 10 == 3:

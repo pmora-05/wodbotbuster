@@ -373,6 +373,12 @@ export class BotDO extends DurableObject<Env> {
             "Parece que cancelaste esta clase desde WodBuster. No la vuelvo a reservar.");
           continue;
         }
+        // Lo que ve el bot de cada clase vigilada, en Actividad cada vez que cambia
+        const visto = `${clase.ocupadas}/${clase.plazas} · ${clase.estado || "sin estado"}`;
+        if (this.tieneMarca(`seg:${o.clave}`) !== visto) {
+          this.marca(`seg:${o.clave}`, visto);
+          this.log("info", `Vigilando ${describe(o)}: ${visto}${clase.llena ? " (llena)" : " → intento reservar"}${clase.crudo ? ` [${clase.crudo}]` : ""}`);
+        }
         if (clase.llena) { await this.apuntarListaEspera(cfg, wb, o, dia); continue; }
         const r = await this.intentaReservar(cfg, wb, o, dia, "vigilancia");
         if (r === "error" && !this.tieneMarca(`error-vig:${o.clave}`)) {

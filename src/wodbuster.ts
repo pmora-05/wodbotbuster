@@ -8,6 +8,7 @@ const UA =
 export const ESTADO_RESERVADA = "Borrable";
 export const ESTADO_CAMBIABLE = "Cambiable";
 
+
 /** Fragmento de un elemento (div/span) por id, con sus límites, para seguir los UpdatePanel de ASP.NET. */
 export function elemento(html: string, id: string): { inicio: number; dentro: number; fin: number } | null {
   const m = new RegExp(`<(div|span)\\b[^>]*\\bid=["']${id.replace(/[.*+?^${}()|[\]\\$]/g, "\\$&")}["'][^>]*>`, "i").exec(html);
@@ -122,6 +123,8 @@ export interface Clase {
   reservada: boolean;
   llena: boolean;
   libres: number;
+  /** Campos numéricos de WodBuster de la clase, para diagnosticar */
+  crudo?: string;
 }
 
 export interface Dia {
@@ -154,6 +157,8 @@ export function parseDia(fecha: Fecha, data: any): Dia {
         nombre: String(v.Nombre ?? item.Nombre ?? v.NombreE ?? item.NombreE ?? "Clase").trim(),
         plazas, ocupadas, estado, reservada,
         llena: !reservada && plazas > 0 && ocupadas >= plazas,
+        crudo: Object.entries(v).filter(([k, x]) => k !== "Id" && (typeof x === "number" || typeof x === "boolean" || Array.isArray(x)))
+          .map(([k, x]) => `${k}=${Array.isArray(x) ? `[${x.length}]` : x}`).join(" ").slice(0, 200),
         libres: Math.max(0, plazas - ocupadas),
       });
     }

@@ -165,7 +165,7 @@ export class BotDO extends DurableObject<Env> {
       }
       if (ahora >= ((await this.ctx.storage.get<number>("proxVigilancia")) ?? 0)) {
         const hayAlgo = await this.vigilar(cfg, wb);
-        const frenado = Date.now() < ((await this.ctx.storage.get<number>("frenoHasta")) ?? 0);
+        const frenado = origen === "alarma" && Date.now() < ((await this.ctx.storage.get<number>("frenoHasta")) ?? 0);
         if (!frenado) await this.ctx.storage.delete(["freno", "frenoHasta"]);
         const base = cfg.intervaloVigilanciaS * 1000 * (frenado ? ((await this.ctx.storage.get<number>("freno")) ?? 1) : 1);
         const prox = hayAlgo ? base * (0.8 + Math.random() * 0.4) : CADA_CANCELACIONES_MS;
@@ -174,14 +174,20 @@ export class BotDO extends DurableObject<Env> {
       await this.ctx.storage.delete("erroresSeguidos");
       if (origen === "navegador") await this.ctx.storage.delete(["freno", "frenoHasta"]);
     } catch (e: any) {
-      await this.trataError(e);
+      await this.trataError(e, origen);
     } finally {
       await this.guardaCookies(wb);
     }
   }
 
-  private async trataError(e: any) {
+  private async trataError(e: any, origen: "alarma" | "navegador" = "alarma") {
     if (e instanceof SinPresupuesto) return;
+    if (e instanceof Bloqueo && origen === "navegador") {
+      const cfg = await this.config();
+      await this.ctx.storage.put("proxVigilancia", Date.now() + Math.max(10, cfg.intervaloVigilanciaS) * 1000);
+      this.log("aviso", `${e.message}. Reintento en ${Math.max(10, cfg.intervaloVigilanciaS)} s.`);
+      return;
+    }
     if (e instanceof Bloqueo) {
       // Frenar: pausa de 15 min y, durante 24 h, vigilar el doble de despacio (hasta x8)
       const freno = Math.min(8, ((await this.ctx.storage.get<number>("freno")) ?? 1) * 2);
@@ -436,7 +442,7 @@ export class BotDO extends DurableObject<Env> {
           // La vimos reservada y ya no lo está: la cancelaste tú. No la volvemos a coger.
           this.marca(`cancelada:${o.clave}`);
           await this.notificar("cancelacion", `Ya no estás en ${clase.nombre} ${fechaCorta(fecha)} ${hhmm(o.hora)}`,
-            "Parece que cancelaste esta clase desde WodBuster. No la vuelvo a reservar.");
+            "Parece que cancelaste esta clase desde WodBuster. No la vuelvo a reservar. Si quieres que la vuelva a vigilar, pulsa «Guardar» en Mis clases.");
           continue;
         }
         // Lo que ve el bot de cada clase vigilada, en Actividad cada vez que cambia
@@ -546,7 +552,10 @@ export class BotDO extends DurableObject<Env> {
         case "POST /probar": return json(await this.probar());
         case "POST /tick": {
           // Latido de un dispositivo con la app abierta: el bot trabaja dentro de esta petición
-          if (!(await this.hayVigilante())) await this.ctx.storage.put("proxVigilancia", Date.now());
+          if (!(await this.hayVigilante())) {
+            await this.ctx.storage.put("proxVigilancia", Date.now());
+            await this.ctx.storage.delete(["freno", "frenoHasta"]);
+          }
           await this.ctx.storage.put("latido", Date.now());
           await this.tick("navegador");
           await this.programar();
@@ -706,6 +715,8 @@ export class BotDO extends DurableObject<Env> {
     }
     if (c.activo && !actual.activo) this.log("info", "Bot activado");
     if (!c.activo && actual.activo) this.log("info", "Bot en pausa");
+    // Guardar de nuevo vuelve a vigilar las clases que cancelaste (o que se dieron por perdidas)
+    this.sql.exec("DELETE FROM marcas WHERE k LIKE 'cancelada:%' OR k LIKE 'vista:%' OR k LIKE 'error-vig:%' OR k LIKE 'espera-%' OR k LIKE 'seg:%'");
     await this.ctx.storage.put("proxVigilancia", Date.now());
     await this.ctx.storage.put("proxCancelaciones", Date.now());
     await this.programar();

@@ -68,7 +68,7 @@ export const CONFIG_INICIAL: Config = {
   permitirCambio: false,
   limiteCancelacionH: 2,
   recordatorioH: 0,
-  intervaloVigilanciaS: 15,
+  intervaloVigilanciaS: 10,
   diasVista: 7,
   listaEspera: true,
   emailDestino: "",

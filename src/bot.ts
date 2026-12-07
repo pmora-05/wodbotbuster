@@ -591,6 +591,36 @@ export class BotDO extends DurableObject<Env> {
         await this.guardaCookies(wb);
         return json({ r });
       }
+      if (ruta === "/sondeo-publico") {
+        // Prueba sin datos personales: ¿deja pasar WodBuster una consulta pedida desde fuera (no desde un navegador)?
+        const ultima = (await this.ctx.storage.get<number>("sondeoPublico")) ?? 0;
+        if (Date.now() - ultima < 30_000) return json({ error: "Espera 30 s" }, {}, 429);
+        await this.ctx.storage.put("sondeoPublico", Date.now());
+        const cfg = await this.config();
+        if (!cfg.boxUrl) return json({ r: "sin configurar" });
+        const wb = await this.cliente(cfg);
+        let r: string;
+        try { await wb.asegurarSesion(); r = await wb.sondeo(local(Date.now(), cfg.zona).fecha); } catch (e: any) { r = `error: ${e instanceof WodBusterError ? e.message : "interno"}`; }
+        await this.guardaCookies(wb);
+        this.log("info", `Prueba · llamada externa: ${r}`);
+        return json({ r: r.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "…") });
+      }
+      if (ruta === "/externo") {
+        // Llamada de un servicio externo (p. ej. un cron gratuito): vigila durante unos segundos y termina
+        if (!url.searchParams.get("clave") || url.searchParams.get("clave") !== (await this.claveExterna())) return json({ error: "No" }, {}, 403);
+        const fin = Date.now() + Math.min(25, Math.max(1, +(url.searchParams.get("s") ?? 25))) * 1000;
+        let vueltas = 0;
+        while (vueltas++ < 12) {
+          await this.ctx.storage.put("latido", Date.now());
+          await this.ctx.storage.put("latidoExterno", Date.now());
+          await this.tick("navegador");
+          const prox = await this.proximoTrabajo();
+          if (prox >= fin) break;
+          await new Promise((res) => setTimeout(res, Math.max(0, prox - Date.now())));
+        }
+        await this.programar();
+        return json({ ok: true, vueltas });
+      }
       if (ruta === "/sesion") return json({ autenticado: await this.autenticado(request), configurado: !!this.env.APP_PASSWORD });
       if (ruta === "/login" && request.method === "POST") return this.login(request);
       if (ruta === "/logout") return json({ ok: true }, { "Set-Cookie": cookieSesion("", 0) });
@@ -602,6 +632,8 @@ export class BotDO extends DurableObject<Env> {
         case "GET /estado": return json(await this.estado());
         case "PUT /config": return json(await this.guardaConfig(await request.json()));
         case "POST /probar": return json(await this.probar());
+        case "GET /enlace-externo":
+          return json({ url: `${url.origin}/api/externo?clave=${await this.claveExterna()}` });
         case "POST /tick": {
           // Latido de un dispositivo con la app abierta: el bot trabaja dentro de esta petición
           if (!(await this.hayVigilante())) {
@@ -645,6 +677,11 @@ export class BotDO extends DurableObject<Env> {
       const status = e instanceof WodBusterError ? 502 : 400;
       return json({ error: e?.message ?? String(e) }, {}, status);
     }
+  }
+
+  private async claveExterna(): Promise<string> {
+    const f = await crypto.subtle.sign("HMAC", await this.clave(), new TextEncoder().encode("wodbot-externo"));
+    return [...new Uint8Array(f)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   private async firmaInterna(): Promise<string> {
@@ -719,6 +756,7 @@ export class BotDO extends DurableObject<Env> {
       proximas, actividad,
       alarma: await this.ctx.storage.getAlarm(),
       latido: (await this.ctx.storage.get<number>("latido")) ?? null,
+      latidoExterno: (await this.ctx.storage.get<number>("latidoExterno")) ?? null,
       ahora,
     };
   }

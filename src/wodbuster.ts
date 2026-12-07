@@ -638,6 +638,50 @@ export class WodBuster {
     return this.accion("Calendario_Borrar.ashx", c, true);
   }
 
+  /** Cómo reserva y avisa la web de WodBuster (scripts y estados reales), sin datos de otros atletas. */
+  async diagnosticoReservas(fecha: Fecha) {
+    await this.asegurarSesion();
+    const claves = /\w+\.ashx|Avisa|Avisar|Avisable|Espera|TipoEstado|Inscrib|Borrable|Borrar|Mover|Cambiable|EsCorrecto/gi;
+    const fragmentos = (t: string, max = 25) => {
+      const res: string[] = [];
+      let hasta = -1;
+      for (const m of t.matchAll(claves)) {
+        if (m.index! < hasta) continue;
+        const a = Math.max(0, m.index! - 160), b = Math.min(t.length, m.index! + 220);
+        res.push(t.slice(a, b).replace(/\s+/g, " "));
+        hasta = b;
+        if (res.length >= max) break;
+      }
+      return res;
+    };
+    const salida: Record<string, unknown> = { fecha };
+    const { r, url } = await this.pideSiguiendo(`${this.boxUrl}/athlete/reservas.aspx`);
+    const html = (await r.text()).split(this.usuario).join("<email>");
+    const srcs = [...html.matchAll(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)/gi)].map((m) => new URL(m[1].replace(/&amp;/g, "&"), url).toString());
+    salida.pagina = { status: r.status, url: new URL(url).pathname, bytes: html.length, titulo: /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim(), scripts: srcs };
+    const inline = [...html.matchAll(/<script\b(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n");
+    salida.scriptsDeLaPagina = fragmentos(inline, 30);
+    salida.htmlDeLaPagina = fragmentos(html.replace(/<script\b[\s\S]*?<\/script>/gi, ""), 15);
+    const propios = srcs.filter((u) => !/jquery|fancybox|foundation|google|facebook|gtag|analytics|cloudflare|ScriptResource|WebResource|firebase|stripe|sentry/i.test(u)).slice(0, 8);
+    const ficheros: Record<string, string[]> = {};
+    for (const u of propios) {
+      try {
+        const rr = await this.pide(u);
+        const t = rr.status === 200 ? await rr.text() : (await rr.arrayBuffer(), "");
+        ficheros[new URL(u).pathname] = rr.status === 200 ? fragmentos(t, 40) : [`HTTP ${rr.status}`];
+      } catch (e) { ficheros[u] = [String((e as Error).message)]; }
+    }
+    salida.ficherosJs = ficheros;
+    // Datos del día con las listas de atletas reducidas a su número
+    const limpia = (x: any, clave = ""): any => {
+      if (Array.isArray(x)) return /Atleta|Usuario|Persona|Espera|Avisad/i.test(clave) ? `[${x.length}]` : x.map((y) => limpia(y));
+      if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, /Foto|Imagen|Email|Telefono|Apellido/i.test(k) ? "…" : limpia(v, k)]));
+      return x;
+    };
+    try { salida.dia = limpia(await this.diaRaw(fecha)); } catch (e) { salida.dia = String((e as Error).message); }
+    return salida;
+  }
+
   /** EXPERIMENTAL: botón "Avisar" de WodBuster (lista de espera / aviso de plaza libre). */
   listaEspera(c: Clase) {
     return this.accion("Calendario_Avisar.ashx", c);

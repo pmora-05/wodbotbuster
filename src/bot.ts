@@ -467,6 +467,14 @@ export class BotDO extends DurableObject<Env> {
         case "POST /accion": return json(await this.accionManual(await request.json()));
         case "GET /detectar": return json(await this.detectar());
         case "GET /diagnostico": return json(await this.diagnostico(url.searchParams.get("fecha") ?? ""));
+        case "GET /diagnostico-reservas": {
+          const cfg = await this.config();
+          const wb = await this.cliente(cfg);
+          const f = url.searchParams.get("fecha") ?? "";
+          const d = await wb.diagnosticoReservas(/^\d{4}-\d{2}-\d{2}$/.test(f) ? f : local(Date.now(), cfg.zona).fecha);
+          await this.guardaCookies(wb);
+          return json(d);
+        }
         case "GET /diagnostico-login": return json(await (await this.cliente(await this.config())).diagnosticoLogin());
         case "POST /reiniciar-marcas": this.sql.exec("DELETE FROM marcas"); return json({ ok: true });
       }

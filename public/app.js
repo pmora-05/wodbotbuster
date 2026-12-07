@@ -330,7 +330,10 @@ function vistaHorario() {
     }));
     if (!horario.datos.clases.length) cuerpo = h("div", { class: "lista" }, h("div", { class: "vacio" }, "No hay clases este día."));
   }
-  return [h("header", { class: "cabecera" }, h("div", {}, h("h1", {}, "Horario"), h("div", { class: "sub" }, "Lo que hay en tu box ahora mismo"))), fechas, cuerpo];
+  const diag = h("div", { class: "botones" }, h("button", { class: "btn", onclick: (e) => conCarga(e.target, async () =>
+    hojaDiagnostico("Diagnóstico de reservas", "Cómo reserva y avisa la web de WodBuster y el estado real de las clases de este día. Las listas de atletas salen solo como número. Cópialo y pásaselo a quien mantiene WodBot.",
+      await api("/diagnostico-reservas?fecha=" + sel))) }, "Diagnóstico de reservas de este día"));
+  return [h("header", { class: "cabecera" }, h("div", {}, h("h1", {}, "Horario"), h("div", { class: "sub" }, "Lo que hay en tu box ahora mismo"))), fechas, cuerpo, diag];
 }
 
 // ---------- Ausencias
@@ -470,6 +473,16 @@ function vistaAjustes() {
     h("div", { class: "botones" }, h("button", { class: "btn peligro", onclick: async () => { await api("/logout", { method: "POST" }).catch(() => {}); pintaLogin(); } }, "Cerrar sesión")),
     h("p", { class: "ayuda", style: "margin-top:24px" }, "WodBot no es una app oficial de WodBuster. Úsalo respetando las normas de tu box."),
   ];
+}
+
+function hojaDiagnostico(titulo, ayuda, datos) {
+  const texto = JSON.stringify(datos, null, 1);
+  abreHoja(titulo, () => h("div", {},
+    h("p", { class: "ayuda", style: "margin:0 4px 10px" }, ayuda),
+    h("pre", { style: "white-space:pre-wrap;word-break:break-all;font-size:12px;background:var(--superficie);border:1px solid var(--borde);border-radius:var(--radio-peq);padding:12px;max-height:50dvh;overflow:auto" }, texto),
+    h("div", { class: "botones" }, h("button", { class: "btn primario ancho", onclick: async () => {
+      try { await navigator.clipboard.writeText(texto); toast("Copiado"); } catch { toast("No se pudo copiar: selecciona el texto a mano", true); }
+    } }, "Copiar"))));
 }
 
 async function diagnosticoLogin() {

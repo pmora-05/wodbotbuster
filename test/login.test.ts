@@ -116,10 +116,10 @@ describe("login en WodBuster", () => {
   });
 
   it("si falla el paso de confiar y no hay sesión, lo explica", async () => {
-    const panel = '<div id="CtlConfiar"><input type="submit" name="a$CtlConfiar$CtlSeguro" value="Sí" /></div>';
-    simula([[200, PAGINA], [200, delta(["updatePanel", "p", panel])], [400, '{"subject":"No hemos podido atender tu solicitud","body":"Por favor int&#233;ntalo"}'],
+    const panel = '<div id="CtlConfiar"><input type="radio" name="a$CtlConfiar$dispositivo" value="CtlSeguro" /> Recordar</div>';
+    simula([[200, PAGINA], [200, delta(["updatePanel", "p", panel])], [400, "{}"], [400, "{}"], [400, "{}"],
       [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA]]);
-    await expect(wb().login()).rejects.toThrow(/Paso «confiar en el dispositivo» \(CtlSeguro.*HTTP 400.*inténtalo/);
+    await expect(wb().login()).rejects.toThrow(/Paso «recordar dispositivo».*CtlLoginComplete\(botón\): HTTP 400; CtlSeguro\(postback\): HTTP 400; CtlLoginComplete\(postback\): HTTP 400\. Pistas:/);
   });
 
   it("marca «Recordar este dispositivo» cuando el paso de confiar son opciones (radio)", async () => {
@@ -135,12 +135,32 @@ describe("login en WodBuster", () => {
     ]);
     const w = wb();
     await w.login();
-    const p2 = enviado(f, 2);
-    expect(p2.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    const p2 = enviado(f, 2); // 1º: opción marcada + botón oculto CtlLoginComplete
+    expect(p2.get("ctl00$ctl00$body$body$CtlLoginComplete")).toBe("");
     expect(p2.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo")).toBe("CtlSeguro");
-    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLoginComplete");
     expect(p2.get("__VIEWSTATEC")).toBe("vs2");
     expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("si el botón oculto da 400, prueba el postback de la opción", async () => {
+    const panel = '<div id="CtlConfiar"><input id="x_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" /><label for="x_CtlSeguro">Recordar este dispositivo</label></div>';
+    const f = simula([[200, PAGINA], [200, delta(["updatePanel", "p", panel])], [400, "{}"],
+      [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }], [200, "inicio"],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">']]);
+    await wb().login();
+    const p3 = enviado(f, 3);
+    expect(p3.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p3.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo")).toBe("CtlSeguro");
+  });
+
+  it("las pistas muestran el JavaScript del paso de confiar sin campos ocultos", async () => {
+    const { pistasConfiar } = await import("../src/wodbuster");
+    const t = delta(["updatePanel", "p", '<input type="radio" name="a$dispositivo" onchange="marca(this);document.getElementById(\'body_body_CtlLoginComplete\').click()" />'], ["asyncPostBackControlIDs", "", "ctl00$x,ctl00$y"]);
+    const p = pistasConfiar(t);
+    expect(p).toContain("onchange=marca(this)");
+    expect(p).toContain("CtlLoginComplete");
+    expect(p).toContain("async: ctl00$x,ctl00$y");
   });
 
   it("radios sin onclick ni label: elige la primera opción y deduce el destino", async () => {

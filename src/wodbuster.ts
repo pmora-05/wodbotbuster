@@ -140,6 +140,18 @@ const texto = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
   .replace(/\s+/g, " ").trim();
 
+/** Fragmentos (sin datos personales) de cómo la web envía el paso de confiar, para diagnosticar. */
+export function pistasConfiar(t: string): string {
+  const p = new Set<string>();
+  for (const m of t.matchAll(/<input\b[^>]*type=["']?radio[^>]*>/gi)) for (const a of m[0].matchAll(/\s(on\w+)\s*=\s*"([^"]{0,140})/gi)) p.add(`${a[1]}=${a[2]}`);
+  for (const m of t.matchAll(/[^;{}\n]{0,70}(CtlLoginComplete|IoTr[a-z]|dispositivo|__doPostBack)[^;{}\n]{0,70}/gi)) {
+    if (!/<input\b[^>]*type=["']?(hidden|radio)/i.test(m[0])) p.add(m[0].trim());
+  }
+  const ids = /\|asyncPostBackControlIDs\|\|([^|]*)\|/.exec(t)?.[1];
+  if (ids) p.add(`async: ${ids.slice(0, 150)}`);
+  return [...p].join(" ‖ ").replace(/\s+/g, " ").slice(0, 700) || "ninguna";
+}
+
 /** Opción "Recordar este dispositivo" (radio con autopostback) del paso de confiar. */
 export function opcionRecordar(html: string): { name: string; campo: string; value: string } | null {
   const radios = [...html.matchAll(/<input\b[^>]*>/gi)].filter((m) => (atributo(m[0], "type") ?? "").toLowerCase() === "radio")
@@ -286,6 +298,7 @@ export class WodBuster {
 
   /** Resumen de la última respuesta al login, para explicar los errores. */
   private respuestaLogin = "";
+  private ultimaRespuesta = "";
 
   async login(): Promise<void> {
     if (!this.usuario || !this.password) throw new LoginError("Faltan el usuario o la contraseña de WodBuster");
@@ -330,25 +343,39 @@ export class WodBuster {
     let res = this.interpreta(this.compruebaLogin(r1), formulario);
     if (r1.location) res.redireccion = r1.location;
     let fallo2 = "";
+    const textoPaso1 = this.ultimaRespuesta;
     const confiar = res.html.includes("CtlConfiar") ? botonConfiar(res.html) : null;
     if (confiar) {
-      // Paso 2: "confiar en este dispositivo", para que la sesión dure. Si falla, se sigue: puede que ya haya sesión.
+      // Paso 2: "recordar este dispositivo". La web lo envía con JavaScript; probamos las formas posibles en orden.
       const ajax = !r1.previo;
       for (const c of campos(res.html)) if (c.name && c.tag === "input" && ["hidden", "text"].includes(c.type)) formulario[c.name] = c.value;
-      const datos: Record<string, string> = { ...formulario };
-      if (confiar.postBack) { datos.__EVENTTARGET = confiar.name; datos.__EVENTARGUMENT = confiar.argumento; } else datos[confiar.name] = confiar.value;
-      if (confiar.campo) datos[confiar.campo] = confiar.value;
-      if (ajax) { datos[sm] = `${sm}|${confiar.name}`; datos.__ASYNCPOST = "true"; }
-      try {
+      const completar = cs.find((c) => /CtlLoginComplete$/i.test(c.name))?.name;
+      const intentos: { destino: string; boton: boolean }[] = [];
+      if (confiar.campo && completar) intentos.push({ destino: completar, boton: true });
+      intentos.push({ destino: confiar.name, boton: !confiar.postBack });
+      if (confiar.campo && completar) intentos.push({ destino: completar, boton: false });
+      const errores: string[] = [];
+      for (const it of intentos) {
+        const datos: Record<string, string> = { ...formulario };
+        if (it.boton) datos[it.destino] = it.destino === confiar.name ? confiar.value : "";
+        else { datos.__EVENTTARGET = it.destino; datos.__EVENTARGUMENT = it.destino === confiar.name ? confiar.argumento : ""; }
+        if (confiar.campo) datos[confiar.campo] = confiar.value;
+        if (ajax) { datos[sm] = `${sm}|${it.destino}`; datos.__ASYNCPOST = "true"; }
         const r2 = await this.postLogin(loginUrl, datos, ajax);
-        res = this.interpreta(this.compruebaLogin(r2), formulario);
-        if (r2.location) res.redireccion = r2.location;
-      } catch (e) {
-        if (e instanceof LoginError) throw e;
-        fallo2 = ` Paso «confiar en el dispositivo» (${confiar.name.split("$").pop()}; controles: ${confiar.controles.join(", ")}): ${(e as Error).message}`;
+        if (r2.status === 400 || r2.status === 500) { errores.push(`${it.destino.split("$").pop()}${it.boton ? "(botón)" : "(postback)"}: HTTP ${r2.status}`); continue; }
+        try {
+          res = this.interpreta(this.compruebaLogin(r2), formulario);
+          if (r2.location) res.redireccion = r2.location;
+          errores.length = 0;
+        } catch (e) {
+          if (e instanceof LoginError) throw e;
+          errores.push(`${it.destino.split("$").pop()}: ${(e as Error).message}`);
+        }
+        break;
       }
+      if (errores.length) fallo2 = ` Paso «recordar dispositivo» (${confiar.controles.join(", ")}): ${errores.join("; ")}. Pistas: ${pistasConfiar(textoPaso1)}`;
     } else if (res.html.includes("CtlConfiar")) {
-      fallo2 = ` WodBuster pidió confirmar el dispositivo pero no encontré el botón (controles: ${campos(res.html).map((c) => c.name || c.id).filter(Boolean).join(", ").slice(0, 200)}).`;
+      fallo2 = ` WodBuster pidió confirmar el dispositivo pero no encontré el botón (controles: ${campos(res.html).map((c) => c.name || c.id).filter(Boolean).join(", ").slice(0, 200)}). Pistas: ${pistasConfiar(textoPaso1)}`;
     }
     if (res.redireccion) {
       await this.pideSiguiendo(new URL(res.redireccion, loginUrl).toString()).then((x) => x.r.arrayBuffer().catch(() => {}));
@@ -369,6 +396,7 @@ export class WodBuster {
 
   /** Lee la respuesta a un envío del formulario de login (parcial de ASP.NET o página completa). */
   private interpreta(texto: string, formulario: Record<string, string>): { html: string; redireccion?: string } {
+    this.ultimaRespuesta = texto;
     if (esBloqueo(200, texto)) throw new WodBusterError("WodBuster bloqueó el inicio de sesión (protección anti-bots). No es un problema de tu contraseña.");
     const delta = parseDelta(texto);
     let html = texto, redireccion: string | undefined;

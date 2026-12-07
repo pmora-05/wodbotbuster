@@ -269,3 +269,21 @@ describe("Avisar (lista de espera)", () => {
     expect((await wb().listaEspera(clase)).ok).toBe(false);
   });
 });
+
+describe("respuestas 403 de los handlers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const wb = () => new WodBuster("https://box.wodbuster.com", "yo@x.com", "pw", new Cookies([{ name: "s", value: "1", domain: "wodbuster.com", hostOnly: false, path: "/" }]));
+  it("si es la protección anti-bots, lanza Bloqueo (para frenar) y envía cabeceras de navegador", async () => {
+    const { Bloqueo } = await import("../src/wodbuster");
+    const f = simula([[403, "<title>Just a moment...</title>", { "cf-mitigated": "challenge" }]]);
+    await expect(wb().diaRaw("2026-12-09")).rejects.toBeInstanceOf(Bloqueo);
+    const h = new Headers(f.mock.calls[0][1]?.headers);
+    expect(h.get("X-Requested-With")).toBe("XMLHttpRequest");
+    expect(h.get("Referer")).toBe("https://box.wodbuster.com/athlete/reservas.aspx");
+  });
+  it("si no es anti-bots, vuelve a iniciar sesión y repite", async () => {
+    const f = simula([[403, "Forbidden"], [200, "<html>otra cosa</html>"]]);
+    await expect(wb().diaRaw("2026-12-09")).rejects.toThrow(/no devolvió el formulario de login/);
+    expect(String(f.mock.calls[1][0])).toContain("/account/login.aspx");
+  });
+});

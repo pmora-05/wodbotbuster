@@ -9,7 +9,7 @@ import { enviarEmail } from "./smtp";
 import { fechaCorta, hhmm, local, normalizaHora, sumaDias } from "./time";
 import { CONFIG_INICIAL, Config, Env, Evento, Secretos } from "./types";
 import {
-  Clase, Cookies, Dia, ESTADO_CAMBIABLE, LoginError, SinPresupuesto, WodBuster, WodBusterError,
+  Clase, Cookies, Dia, ESTADO_CAMBIABLE, LoginError, SinPresupuesto, Bloqueo, WodBuster, WodBusterError,
 } from "./wodbuster";
 
 const PREPARACION_MS = 60_000; // se prepara 1 min antes de cada apertura
@@ -37,7 +37,9 @@ export class BotDO extends DurableObject<Env> {
 
   // ------------------------------------------------------------------ almacenamiento
   private async config(): Promise<Config> {
-    return { ...CONFIG_INICIAL, ...((await this.ctx.storage.get<Config>("config")) ?? {}) };
+    const c = { ...CONFIG_INICIAL, ...((await this.ctx.storage.get<Config>("config")) ?? {}) };
+    c.intervaloVigilanciaS = Math.min(600, Math.max(8, +c.intervaloVigilanciaS || 15)); // más rápido, WodBuster bloquea
+    return c;
   }
   private async secretos(): Promise<Secretos> {
     return (await this.ctx.storage.get<Secretos>("secretos")) ?? {};
@@ -124,7 +126,9 @@ export class BotDO extends DurableObject<Env> {
       }
       if (ahora >= ((await this.ctx.storage.get<number>("proxVigilancia")) ?? 0)) {
         const hayAlgo = await this.vigilar(cfg, wb);
-        const base = cfg.intervaloVigilanciaS * 1000;
+        const frenado = Date.now() < ((await this.ctx.storage.get<number>("frenoHasta")) ?? 0);
+        if (!frenado) await this.ctx.storage.delete(["freno", "frenoHasta"]);
+        const base = cfg.intervaloVigilanciaS * 1000 * (frenado ? ((await this.ctx.storage.get<number>("freno")) ?? 1) : 1);
         const prox = hayAlgo ? base * (0.8 + Math.random() * 0.4) : CADA_CANCELACIONES_MS;
         await this.ctx.storage.put("proxVigilancia", Date.now() + prox);
       }
@@ -138,6 +142,20 @@ export class BotDO extends DurableObject<Env> {
 
   private async trataError(e: any) {
     if (e instanceof SinPresupuesto) return;
+    if (e instanceof Bloqueo) {
+      // Frenar: pausa de 15 min y, durante 24 h, vigilar el doble de despacio (hasta x8)
+      const freno = Math.min(8, ((await this.ctx.storage.get<number>("freno")) ?? 1) * 2);
+      await this.ctx.storage.put("freno", freno);
+      await this.ctx.storage.put("frenoHasta", Date.now() + 24 * 3600_000);
+      await this.ctx.storage.put("proxVigilancia", Date.now() + 15 * 60_000);
+      this.log("aviso", `${e.message}. Pauso 15 min y durante 24 h miraré cada ~${(await this.config()).intervaloVigilanciaS * freno} s.`);
+      if (!this.tieneMarca("aviso-bloqueo")) {
+        this.marca("aviso-bloqueo");
+        await this.notificar("error", "WodBuster está frenando al bot",
+          `${e.message}. He bajado el ritmo de consultas. Si se repite, sube «Mirar cada (segundos)» en Ajustes.`);
+      }
+      return;
+    }
     const n = ((await this.ctx.storage.get<number>("erroresSeguidos")) ?? 0) + 1;
     await this.ctx.storage.put("erroresSeguidos", n);
     const pausa = Math.min(10 * 60_000, 15_000 * 2 ** Math.min(n, 6));
@@ -241,7 +259,7 @@ export class BotDO extends DurableObject<Env> {
       const r = await wb.listaEspera(clase);
       ok = r.ok; motivo = r.mensaje;
     } catch (e: any) {
-      if (e instanceof SinPresupuesto) throw e;
+      if (e instanceof SinPresupuesto || e instanceof Bloqueo) throw e;
       motivo = e?.message ?? String(e);
     }
     const que = `${clase.nombre} ${fechaCorta(o.fecha)} ${hhmm(o.hora)}`;
@@ -294,7 +312,7 @@ export class BotDO extends DurableObject<Env> {
         for (const fecha of algunoPublicado ? fechasRonda : fechasRonda.slice(0, 1)) {
           let dia: Dia;
           try { dia = await wb.dia(fecha); } catch (e) {
-            if (e instanceof SinPresupuesto) throw e;
+            if (e instanceof SinPresupuesto || e instanceof Bloqueo) throw e;
             this.log("aviso", `Error leyendo el horario: ${(e as Error).message}`);
             continue;
           }
@@ -303,7 +321,7 @@ export class BotDO extends DurableObject<Env> {
           for (const o of pendientes.filter((x) => x.fecha === fecha)) {
             let r: ResultadoReserva;
             try { r = await this.intentaReservar(cfg, wb, o, dia, "apertura"); } catch (e) {
-              if (e instanceof SinPresupuesto) throw e;
+              if (e instanceof SinPresupuesto || e instanceof Bloqueo) throw e;
               this.log("aviso", `Error reservando ${describe(o)}: ${(e as Error).message}`);
               continue;
             }
@@ -593,7 +611,7 @@ export class BotDO extends DurableObject<Env> {
     if (ap.modo === "diaria") c.apertura = { modo: "diaria", hora: normalizaHora(ap.hora) };
     else if (ap.modo === "semanal") c.apertura = { modo: "semanal", dia: Math.min(6, Math.max(0, +ap.dia)), hora: normalizaHora(ap.hora) };
     else c.apertura = { modo: "antelacion", dias: Math.min(30, Math.max(0, +ap.dias)), hora: ap.hora ? normalizaHora(ap.hora) : null };
-    c.intervaloVigilanciaS = Math.min(600, Math.max(2, +c.intervaloVigilanciaS || 5));
+    c.intervaloVigilanciaS = Math.min(600, Math.max(8, +c.intervaloVigilanciaS || 15));
     c.ventanaReintentoS = Math.min(600, Math.max(10, +c.ventanaReintentoS || 120));
     c.adelantoMs = Math.min(2000, Math.max(0, +c.adelantoMs || 0));
     c.limiteCancelacionH = Math.max(0, +c.limiteCancelacionH || 0);

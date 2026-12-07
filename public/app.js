@@ -439,9 +439,9 @@ function vistaAjustes() {
 
     h("h2", {}, "Vigilancia de clases llenas"),
     h("div", { class: "lista" },
-      campo("Mirar cada (segundos, mínimo 2)", h("input", { type: "number", min: 2, max: 600, inputmode: "numeric", value: c.intervaloVigilanciaS, onchange: num(c, "intervaloVigilanciaS") })),
+      campo("Mirar cada (segundos, mínimo 8)", h("input", { type: "number", min: 8, max: 600, inputmode: "numeric", value: c.intervaloVigilanciaS, onchange: num(c, "intervaloVigilanciaS") })),
       filaInterruptor("Apuntarme a la lista de espera", "Si la clase está llena (función experimental)", c.listaEspera, (v) => (c.listaEspera = v))),
-    h("p", { class: "ayuda" }, "Cuanto más bajo, antes cogerás una plaza que se libere, pero más veces se consulta WodBuster. Recomendado: 3–5 s."),
+    h("p", { class: "ayuda" }, "Cuanto más bajo, antes cogerás una plaza que se libere, pero más veces se consulta WodBuster. Si consulta demasiado a menudo, WodBuster bloquea al bot un rato: recomendado 10–15 s."),
     h("div", { class: "botones" }, guardaBtn(() => guardar({ config: { intervaloVigilanciaS: c.intervaloVigilanciaS, listaEspera: c.listaEspera } }))),
 
     h("h2", {}, "Avisos por email"),

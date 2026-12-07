@@ -111,6 +111,8 @@ export class PaginaAsp {
 export class WodBusterError extends Error {}
 export class LoginError extends WodBusterError {}
 export class SinPresupuesto extends WodBusterError {}
+/** WodBuster (su protección de Cloudflare) rechaza temporalmente las consultas del bot. */
+export class Bloqueo extends WodBusterError {}
 
 export interface Clase {
   id: number;
@@ -610,7 +612,11 @@ export class WodBuster {
   }
 
   private async json(ruta: string, reintentar = true): Promise<any> {
-    const r = await this.pide(`${this.boxUrl}/athlete/handlers/${ruta}`);
+    // Las mismas cabeceras que manda la web (jQuery $.ajax) desde la página de reservas
+    const r = await this.pide(`${this.boxUrl}/athlete/handlers/${ruta}`, { headers: {
+      "Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest",
+      "Referer": `${this.boxUrl}/athlete/reservas.aspx`,
+    } });
     const loc = r.headers.get("Location") ?? "";
     if (r.status >= 300 && r.status < 400 && loc.toLowerCase().includes("login")) {
       await r.arrayBuffer().catch(() => {});
@@ -619,13 +625,22 @@ export class WodBuster {
       return this.json(ruta, false);
     }
     const nombre = ruta.split("?")[0];
+    if (r.status === 401 || r.status === 403 || r.status === 429) {
+      const t = await r.text().catch(() => "");
+      if (r.status === 429 || r.headers.has("cf-mitigated") || esBloqueo(r.status, t)) {
+        throw new Bloqueo(`WodBuster está frenando las consultas del bot (HTTP ${r.status}, protección anti-bots por demasiadas consultas)`);
+      }
+      // Puede ser la sesión caducada: se vuelve a entrar una vez
+      if (reintentar) { await this.login(); return this.json(ruta, false); }
+      throw new WodBusterError(`${nombre}: HTTP ${r.status}${t ? ` «${resumenTexto(t).slice(0, 120)}»` : ""}`);
+    }
     if (r.status !== 200) { await r.arrayBuffer().catch(() => {}); throw new WodBusterError(`${nombre}: HTTP ${r.status}`); }
     const texto = await r.text();
     try { return JSON.parse(texto); } catch { throw new WodBusterError(`${nombre}: respuesta inesperada (¿Cloudflare?)`); }
   }
 
   async diaRaw(fecha: Fecha): Promise<any> {
-    return this.json(`LoadClass.ashx?ticks=${ticks(fecha)}`);
+    return this.json(`LoadClass.ashx?ticks=${ticks(fecha)}&idu=&_=${Date.now()}`);
   }
 
   async dia(fecha: Fecha): Promise<Dia> {

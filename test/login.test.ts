@@ -24,6 +24,34 @@ const PAGINA = `<title>Iniciar sesión - WodBuster</title><form method="post" ac
 
 const delta = (...b: [string, string, string][]) => "1|#||4|" + b.map(([t, i, c]) => `${c.length}|${t}|${i}|${c}|`).join("");
 
+// Página y respuesta reales (estructura según el diagnóstico de diciembre de 2026)
+const PAGINA_REAL = `<title>Iniciar sesión - WodBuster</title><form method="post" action="./login.aspx" id="form">
+<input type="hidden" name="__RequestVerificationToken" id="__RequestVerificationToken" value="tok" />
+<input type="hidden" name="__EVENTTARGET" id="__EVENTTARGET" value="" />
+<input type="hidden" name="__EVENTARGUMENT" id="__EVENTARGUMENT" value="" />
+<input type="hidden" name="__LASTFOCUS" id="__LASTFOCUS" value="" />
+<input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="" />
+<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev" />
+<script>Sys.WebForms.PageRequestManager._initialize('ctl00$ctl00$body$ctl00', 'form', ['fctl00$ctl00$body$CtlIdiomaUp','body_CtlIdiomaUp','fctl00$ctl00$body$body$CtlUp','body_body_CtlUp'], ['ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma','body_CtlIdiomaAcceso_IoIdioma'], [], 90, 'ctl00$ctl00');</script>
+<div id="body_CtlIdiomaUp"><select name="ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma" id="body_CtlIdiomaAcceso_IoIdioma"><option selected="selected" value="es">Español</option></select></div>
+<input type="submit" name="ctl00$ctl00$body$body$CtlLoginComplete" value="" id="body_body_CtlLoginComplete" />
+<div id="body_body_CtlUp"><div class="login">
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTri" id="body_body_CtlLogin_IoTri" />
+<input name="ctl00$ctl00$body$body$CtlLogin$IoEmail" type="email" id="body_body_CtlLogin_IoEmail" />
+<input name="ctl00$ctl00$body$body$CtlLogin$IoPassword" type="password" id="body_body_CtlLogin_IoPassword" />
+<input type="submit" name="ctl00$ctl00$body$body$CtlLogin$CtlAceptar" value="Aceptar" id="body_body_CtlLogin_CtlAceptar" />
+<input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$cIoUid" id="cIoUid" />
+</div></div><!--fin-->
+</form>`;
+const PANEL_RECORDAR = `<h3>¿Quieres recordar este dispositivo?</h3>
+<label class="button"><input id="body_body_CtlConfiar_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlSeguro">✅ Recordar este dispositivo</label></label>
+<label class="button"><input id="body_body_CtlConfiar_CtlNoSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlNoSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlNoSeguro">🔒 No recordar</label></label>`;
+const PASO1_REAL = delta(["updatePanel", "body_body_CtlUp", PANEL_RECORDAR], ["hiddenField", "__EVENTTARGET", ""], ["hiddenField", "__VIEWSTATEC", "vs2"], ["hiddenField", "__EVENTVALIDATION", "ev2"],
+  ["asyncPostBackControlIDs", "", "ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma,body_CtlIdiomaAcceso_IoIdioma"], ["postBackControlIDs", "", ""],
+  ["updatePanelIDs", "", "fctl00$ctl00$body$CtlIdiomaUp,body_CtlIdiomaUp,fctl00$ctl00$body$body$CtlUp,body_body_CtlUp"],
+  ["scriptBlock", "ScriptContentNoTags", "$('#body_body_CtlLoginComplete').click();"]);
+
 type Resp = [number, string, Record<string, string>?];
 function simula(respuestas: Resp[]) {
   const cola = [...respuestas];
@@ -63,10 +91,9 @@ describe("login en WodBuster", () => {
     expect(p1.has("ctl00$ctl00$body$body$CtlLogin$cCtlFireBaseAceptar")).toBe(false);
     expect(new Headers(f.mock.calls[1][1]?.headers).get("Cookie")).toContain("__RequestVerificationToken=c");
     expect(new Headers(f.mock.calls[1][1]?.headers).get("X-MicrosoftAjax")).toBe("Delta=true");
-    const p2 = enviado(f, 2);
+    const p2 = enviado(f, 2); // botón de confiar (sin paneles conocidos: formulario normal)
     expect(p2.get("__VIEWSTATEC")).toBe("vs2");
     expect(p2.get("__RequestVerificationToken")).toBe("tok");
-    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
     expect(p2.get("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro")).toBe("Sí");
     expect(p2.has("ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro")).toBe(false);
     expect(f.mock.calls[3][0]).toBe("https://wodbuster.com/user/");
@@ -99,61 +126,6 @@ describe("login en WodBuster", () => {
     await expect(wb().login()).rejects.toThrow(/HTTP 400 «.*anti-forgery token.*» \(antes, postback asíncrono: HTTP 400 «Bad Request»\)/);
   });
 
-  it("usa enlaces __doPostBack y sigue aunque el paso de confiar falle si ya hay sesión", async () => {
-    const panel = `<div id="CtlConfiar"><a href="javascript:__doPostBack(&#39;ctl00$ctl00$body$body$CtlConfiar$lnkSi&#39;,&#39;&#39;)">Confiar</a></div>`;
-    const f = simula([
-      [200, PAGINA],
-      [200, delta(["updatePanel", "p", panel]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
-      [400, '{"subject":"No hemos podido atender tu solicitud","body":"Por favor int&#233;ntalo"}'],
-      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
-    ]);
-    const w = wb();
-    await w.login();
-    const p2 = enviado(f, 2);
-    expect(p2.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$lnkSi");
-    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlConfiar$lnkSi");
-    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
-  });
-
-  it("si falla el paso de confiar y no hay sesión, lo explica", async () => {
-    const panel = '<div id="CtlConfiar"><input type="radio" name="a$CtlConfiar$dispositivo" value="CtlSeguro" /> Recordar</div>';
-    simula([[200, PAGINA], [200, delta(["updatePanel", "p", panel])], [400, "{}"], [400, "{}"], [400, "{}"],
-      [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA]]);
-    await expect(wb().login()).rejects.toThrow(/Paso «recordar dispositivo».*CtlLoginComplete\(botón\): HTTP 400; CtlSeguro\(postback\): HTTP 400; CtlLoginComplete\(postback\): HTTP 400\. Pistas:/);
-  });
-
-  it("marca «Recordar este dispositivo» cuando el paso de confiar son opciones (radio)", async () => {
-    const panel = `<div id="body_body_CtlConfiar"><p>¿Quieres recordar este dispositivo?</p>
-<span><input id="body_body_CtlConfiar_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlSeguro">✅ Recordar este dispositivo</label></span>
-<span><input id="body_body_CtlConfiar_CtlNoSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlNoSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlNoSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlNoSeguro">🔒 No recordar</label></span></div>`;
-    const f = simula([
-      [200, PAGINA],
-      [200, delta(["updatePanel", "p", panel], ["hiddenField", "__VIEWSTATEC", "vs2"])],
-      [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
-      [200, "inicio"],
-      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
-    ]);
-    const w = wb();
-    await w.login();
-    const p2 = enviado(f, 2); // 1º: opción marcada + botón oculto CtlLoginComplete
-    expect(p2.get("ctl00$ctl00$body$body$CtlLoginComplete")).toBe("");
-    expect(p2.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo")).toBe("CtlSeguro");
-    expect(p2.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLoginComplete");
-    expect(p2.get("__VIEWSTATEC")).toBe("vs2");
-    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
-  });
-
-  it("si el botón oculto da 400, prueba el postback de la opción", async () => {
-    const panel = '<div id="CtlConfiar"><input id="x_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" /><label for="x_CtlSeguro">Recordar este dispositivo</label></div>';
-    const f = simula([[200, PAGINA], [200, delta(["updatePanel", "p", panel])], [400, "{}"],
-      [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }], [200, "inicio"],
-      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">']]);
-    await wb().login();
-    const p3 = enviado(f, 3);
-    expect(p3.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
-    expect(p3.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo")).toBe("CtlSeguro");
-  });
-
   it("las pistas muestran el JavaScript del paso de confiar sin campos ocultos", async () => {
     const { pistasConfiar } = await import("../src/wodbuster");
     const t = delta(["updatePanel", "p", '<input type="radio" name="a$dispositivo" onchange="marca(this);document.getElementById(\'body_body_CtlLoginComplete\').click()" />'], ["asyncPostBackControlIDs", "", "ctl00$x,ctl00$y"]);
@@ -167,6 +139,62 @@ describe("login en WodBuster", () => {
     const { opcionRecordar } = await import("../src/wodbuster");
     const html = '<input type="radio" name="a$CtlConfiar$dispositivo" value="rbRecordar" /> Recordar <input type="radio" name="a$CtlConfiar$dispositivo" value="rbNoRecordar" /> No recordar';
     expect(opcionRecordar(html)).toEqual({ name: "a$CtlConfiar$rbRecordar", campo: "a$CtlConfiar$dispositivo", value: "rbRecordar" });
+  });
+
+  it("tras la contraseña hace lo mismo que el navegador real (diciembre 2026)", async () => {
+    const f = simula([
+      [200, PAGINA_REAL, { "Set-Cookie": "__RequestVerificationToken=c; Path=/" }],
+      [200, PASO1_REAL],
+      [302, "", { Location: "/user/", "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
+      [200, "inicio"],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
+    ]);
+    const w = wb();
+    await w.login();
+    expect(enviado(f, 1).get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLogin$CtlAceptar");
+    // El script de WodBuster pulsa CtlLoginComplete, que está fuera del UpdatePanel: formulario normal, no AJAX
+    const p2 = enviado(f, 2);
+    expect(new Headers(f.mock.calls[2][1]?.headers).get("X-MicrosoftAjax")).toBeNull();
+    expect(p2.get("ctl00$ctl00$body$body$CtlLoginComplete")).toBe("");
+    expect(p2.has("__ASYNCPOST")).toBe(false);
+    expect(p2.has("ctl00$ctl00$body$ctl00")).toBe(false);
+    expect(p2.get("__VIEWSTATEC")).toBe("vs2");
+    expect(p2.get("__EVENTVALIDATION")).toBe("ev2");
+    expect(p2.get("__RequestVerificationToken")).toBe("tok");
+    expect(p2.get("ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma")).toBe("es");
+    for (const fuera of ["ctl00$ctl00$body$body$CtlLogin$IoEmail", "ctl00$ctl00$body$body$CtlLogin$IoPassword", "ctl00$ctl00$body$body$CtlLogin$IoTri", "ctl00$ctl00$body$body$CtlConfiar$dispositivo"]) {
+      expect(p2.has(fuera)).toBe(false);
+    }
+    expect(f.mock.calls[3][0]).toBe("https://wodbuster.com/user/");
+    expect(w.idAtleta).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("si después pregunta «recordar», marca la opción por AJAX dentro de su panel", async () => {
+    const f = simula([
+      [200, PAGINA_REAL],
+      [200, PASO1_REAL],
+      [200, PAGINA_REAL.replace(/(<div id="body_body_CtlUp">)[\s\S]*?(<\/div><!--fin-->)/, `$1${PANEL_RECORDAR}$2`)],
+      [200, delta(["pageRedirect", "", "%2fuser%2f"]), { "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }],
+      [200, "inicio"],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">'],
+    ]);
+    await wb().login();
+    const p3 = enviado(f, 3);
+    expect(p3.get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$body$CtlUp|ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p3.get("__EVENTTARGET")).toBe("ctl00$ctl00$body$body$CtlConfiar$CtlSeguro");
+    expect(p3.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo")).toBe("CtlSeguro");
+    expect(p3.get("__ASYNCPOST")).toBe("true");
+  });
+
+  it("si un paso da 400 lo reintenta del otro modo, y si todo falla lo explica", async () => {
+    const f = simula([[200, PAGINA_REAL], [200, PASO1_REAL], [400, "{}"],
+      [302, "", { Location: "/user/", "Set-Cookie": "sid=1; Domain=.wodbuster.com; Path=/" }], [200, "inicio"],
+      [200, '<img src="/static/atletas/a/b/c/0123456789abcdef0123456789abcdef.jpg">']]);
+    await wb().login();
+    expect(enviado(f, 3).get("ctl00$ctl00$body$ctl00")).toBe("ctl00$ctl00$body$ctl00|ctl00$ctl00$body$body$CtlLoginComplete");
+    simula([[200, PAGINA_REAL], [200, PASO1_REAL], [400, "{}"], [400, "{}"],
+      [302, "", { Location: "/account/login.aspx" }], [200, PAGINA_REAL], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA_REAL], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA_REAL]]);
+    await expect(wb().login()).rejects.toThrow(/Pasos tras la contraseña: CtlLoginComplete \(formulario\): HTTP 400; CtlLoginComplete \(AJAX\): HTTP 400\. Pistas:/);
   });
 
   it("muestra el aviso de WodBuster si rechaza las credenciales", async () => {
@@ -201,12 +229,12 @@ describe("login en WodBuster", () => {
 
   it("el diagnóstico registra el intento de login sin contraseña, email ni tokens", async () => {
     const panel = '<p>Hola yo@x.com</p><input type="radio" name="a$CtlConfiar$dispositivo" value="CtlSeguro" onclick="x()" /> Recordar';
-    simula([[200, PAGINA], [200, PAGINA], [200, delta(["updatePanel", "p", panel], ["hiddenField", "__EVENTVALIDATION", "secreto-ev"], ["scriptBlock", "ScriptPath", "f()"])], [400, "{}"], [400, "{}"], [400, "{}"],
+    simula([[200, PAGINA], [200, PAGINA], [200, delta(["updatePanel", "p", panel], ["hiddenField", "__EVENTVALIDATION", "secreto-ev"], ["scriptBlock", "ScriptPath", "f()"])], [400, "{}"], [400, "{}"],
       [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA]]);
     const d: any = await wb().diagnosticoLogin();
     const t = JSON.stringify(d);
-    expect(d.intentoLogin.resultado).toMatch(/recordar dispositivo/);
-    expect(d.intentoLogin.pasos).toHaveLength(4);
+    expect(d.intentoLogin.resultado).toMatch(/Pasos tras la contraseña: CtlSeguro \(formulario\): HTTP 400; CtlSeguro \(AJAX\): HTTP 400/);
+    expect(d.intentoLogin.pasos).toHaveLength(3);
     expect(d.intentoLogin.pasos[0].enviado["ctl00$ctl00$body$body$CtlLogin$CtlAceptar"]).toBe("Aceptar");
     expect(d.intentoLogin.pasos[1].enviado["a$CtlConfiar$dispositivo"]).toBe("CtlSeguro");
     expect(t).toContain('onclick=\\"x()\\"');

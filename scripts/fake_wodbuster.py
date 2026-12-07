@@ -113,12 +113,20 @@ class WB(BaseHTTPRequestHandler):
         sm = b.get("ctl00$ctl00$body$ctl00", "")
         if sm.endswith("CtlLogin$CtlAceptar"):
             if b.get("ctl00$ctl00$body$body$CtlLogin$IoPassword") != "bien":
-                return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div class="Warning">Usuario o contraseña incorrectos</div>'),
+                return self.envia(200, delta(("updatePanel", "body_body_CtlUp", '<div class="Warning">Usuario o contraseña incorrectos</div>'),
                                              ("hiddenField", "__EVENTVALIDATION", "ev-err")), ctype="text/plain")
-            return self.envia(200, delta(("updatePanel", "body_body_UpdatePanel", '<div id="body_body_CtlConfiar">¿Confías en este dispositivo?<input id="body_body_CtlConfiar_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" /><label for="body_body_CtlConfiar_CtlSeguro">Recordar este dispositivo</label><input id="body_body_CtlConfiar_CtlNoSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlNoSeguro" /><label for="body_body_CtlConfiar_CtlNoSeguro">No recordar</label></div>'),
-                                         ("hiddenField", "__VIEWSTATEC", "vs2"), ("hiddenField", "__EVENTVALIDATION", "ev2")), ctype="text/plain")
-        if sm.endswith("CtlConfiar$CtlSeguro") and b.get("__VIEWSTATEC") == "vs2" and b.get("ctl00$ctl00$body$body$CtlConfiar$dispositivo") == "CtlSeguro" and b.get("__EVENTTARGET", "").endswith("CtlSeguro"):
-            return self.envia(200, delta(("pageRedirect", "", "%2fuser%2f")), headers={"Set-Cookie": "sid=ok; Path=/"}, ctype="text/plain")
+            # Igual que el real: pregunta «recordar» y un script pulsa solo el botón oculto CtlLoginComplete
+            return self.envia(200, delta(("updatePanel", "body_body_CtlUp", PANEL_RECORDAR),
+                                         ("hiddenField", "__VIEWSTATEC", "vs2"), ("hiddenField", "__EVENTVALIDATION", "ev2"),
+                                         ("asyncPostBackControlIDs", "", "ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma,body_CtlIdiomaAcceso_IoIdioma"),
+                                         ("updatePanelIDs", "", "fctl00$ctl00$body$CtlIdiomaUp,body_CtlIdiomaUp,fctl00$ctl00$body$body$CtlUp,body_body_CtlUp"),
+                                         ("scriptBlock", "ScriptContentNoTags", "$('#body_body_CtlLoginComplete').click();")), ctype="text/plain")
+        # Paso 2 real: formulario normal (no AJAX) con el botón oculto y sin los campos del login
+        if (not sm and "ctl00$ctl00$body$body$CtlLoginComplete" in b and b.get("__VIEWSTATEC") == "vs2"
+                and not any("CtlLogin$" in k for k in b) and "__ASYNCPOST" not in b):
+            return self.envia(302, headers={"Location": "/user/", "Set-Cookie": "sid=ok; Path=/"})
+        if sm or "__ASYNCPOST" in b:
+            return self.envia(400, '{"subject":"No hemos podido atender tu solicitud","body":"Por favor inténtalo"}', ctype="application/json")
         return self.envia(500, "<h1>Petición inesperada</h1>")
 
 
@@ -131,10 +139,11 @@ PAGINA_LOGIN = """<!DOCTYPE html><html><head><title>Iniciar sesión - WodBuster<
 <input type="hidden" name="__VIEWSTATEC" id="__VIEWSTATEC" value="vs" />
 <input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="" />
 <input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="ev" />
-<script type="text/javascript">Sys.WebForms.PageRequestManager._initialize('ctl00$ctl00$body$ctl00', 'form', ['tctl00$ctl00$body$body$UpdatePanel','body_body_UpdatePanel'], [], [], 90, 'ctl00$ctl00');</script>
+<script type="text/javascript">Sys.WebForms.PageRequestManager._initialize('ctl00$ctl00$body$ctl00', 'form', ['fctl00$ctl00$body$CtlIdiomaUp','body_CtlIdiomaUp','fctl00$ctl00$body$body$CtlUp','body_body_CtlUp'], ['ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma','body_CtlIdiomaAcceso_IoIdioma'], [], 90, 'ctl00$ctl00');</script>
 <button type="button">ES</button><button type="button">EN</button>
-<select name="ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma" id="body_CtlIdiomaAcceso_IoIdioma"><option selected="selected" value="es">Español</option><option value="en">English</option></select>
+<div id="body_CtlIdiomaUp"><select name="ctl00$ctl00$body$CtlIdiomaAcceso$IoIdioma" id="body_CtlIdiomaAcceso_IoIdioma"><option selected="selected" value="es">Español</option><option value="en">English</option></select></div>
 <input type="submit" name="ctl00$ctl00$body$body$CtlLoginComplete" value="" id="body_body_CtlLoginComplete" style="display:none" />
+<div id="body_body_CtlUp">
 <input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTri" id="body_body_CtlLogin_IoTri" />
 <input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTrg" id="body_body_CtlLogin_IoTrg" />
 <input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$IoTra" id="body_body_CtlLogin_IoTra" />
@@ -144,7 +153,12 @@ PAGINA_LOGIN = """<!DOCTYPE html><html><head><title>Iniciar sesión - WodBuster<
 <button type="button" id="googleReg">Google</button>
 <input type="hidden" name="ctl00$ctl00$body$body$CtlLogin$cIoUid" id="cIoUid" />
 <input type="submit" name="ctl00$ctl00$body$body$CtlLogin$cCtlFireBaseAceptar" value="" id="cCtlFireBaseAceptar" />
+</div>
 </form></body></html>"""
+
+PANEL_RECORDAR = """<h3>¿Quieres recordar este dispositivo?</h3>
+<label class="button"><input id="body_body_CtlConfiar_CtlSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlSeguro" onclick="javascript:setTimeout(&#39;__doPostBack(\\&#39;ctl00$ctl00$body$body$CtlConfiar$CtlSeguro\\&#39;,\\&#39;\\&#39;)&#39;, 0)" /><label for="body_body_CtlConfiar_CtlSeguro">Recordar este dispositivo</label></label>
+<label class="button"><input id="body_body_CtlConfiar_CtlNoSeguro" type="radio" name="ctl00$ctl00$body$body$CtlConfiar$dispositivo" value="CtlNoSeguro" /><label for="body_body_CtlConfiar_CtlNoSeguro">No recordar</label></label>"""
 
 
 class SMTP(socketserver.StreamRequestHandler):

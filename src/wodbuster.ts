@@ -8,6 +8,105 @@ const UA =
 export const ESTADO_RESERVADA = "Borrable";
 export const ESTADO_CAMBIABLE = "Cambiable";
 
+/** Fragmento de un elemento (div/span) por id, con sus límites, para seguir los UpdatePanel de ASP.NET. */
+export function elemento(html: string, id: string): { inicio: number; dentro: number; fin: number } | null {
+  const m = new RegExp(`<(div|span)\\b[^>]*\\bid=["']${id.replace(/[.*+?^${}()|[\]\\$]/g, "\\$&")}["'][^>]*>`, "i").exec(html);
+  if (!m) return null;
+  const re = new RegExp(`<(/)?${m[1]}\\b[^>]*>`, "gi");
+  re.lastIndex = m.index + m[0].length;
+  let prof = 1, x: RegExpExecArray | null;
+  while ((x = re.exec(html))) { prof += x[1] ? -1 : 1; if (!prof) return { inicio: m.index, dentro: m.index + m[0].length, fin: x.index }; }
+  return { inicio: m.index, dentro: m.index + m[0].length, fin: html.length };
+}
+
+const pares = (lista: string) => {
+  const p = lista.split(",").map((x) => x.trim().replace(/^['"]|['"]$/g, "")).filter((x) => x !== "");
+  const res: { uid: string; cid: string }[] = [];
+  for (let i = 0; i + 1 < p.length; i += 2) res.push({ uid: p[i], cid: p[i + 1] });
+  return res;
+};
+
+type Accion = { destino: string; boton?: { name: string; value: string }; marcar?: { name: string; value: string }; control: string };
+
+/** La página de login tal como la tiene el navegador, con las actualizaciones parciales aplicadas. */
+export class PaginaAsp {
+  dom: string;
+  ocultos: Record<string, string> = {};
+  paneles: { uid: string; cid: string }[] = [];
+  asincronos: string[] = [];
+  constructor(html: string, private sm: string) {
+    this.dom = html;
+    this.leePagina(html);
+  }
+  private leePagina(html: string) {
+    const ini = /PageRequestManager\._initialize\(\s*'[^']*'\s*,\s*'[^']*'\s*,\s*\[([^\]]*)\]\s*,\s*\[([^\]]*)\]/.exec(html);
+    if (ini) {
+      this.paneles = pares(ini[1]).map((p) => ({ uid: p.uid.replace(/^[tf]/, ""), cid: p.cid }));
+      this.asincronos = pares(ini[2]).map((p) => p.uid);
+    }
+  }
+  aplica(texto: string) {
+    const delta = parseDelta(texto);
+    if (!delta) {
+      if (/<form\b/i.test(texto)) { this.dom = texto; this.ocultos = {}; this.leePagina(texto); }
+      return;
+    }
+    for (const d of delta) {
+      if (d.tipo === "updatePanel") {
+        const e = elemento(this.dom, d.id);
+        if (e) this.dom = this.dom.slice(0, e.dentro) + d.contenido + this.dom.slice(e.fin);
+        else {
+          // Panel desconocido: se añade su contenido al formulario para no perder sus controles
+          const i = this.dom.search(/<\/form>/i);
+          const bloque = `<div id="${d.id}">${d.contenido}</div>`;
+          this.dom = i >= 0 ? this.dom.slice(0, i) + bloque + this.dom.slice(i) : this.dom + bloque;
+        }
+      }
+      if (d.tipo === "hiddenField") this.ocultos[d.id] = d.contenido;
+      if (d.tipo === "updatePanelIDs") this.paneles = pares(d.contenido).map((p) => ({ uid: p.uid.replace(/^[tf]/, ""), cid: p.cid }));
+      if (d.tipo === "asyncPostBackControlIDs") this.asincronos = pares(d.contenido).map((p) => p.uid);
+    }
+  }
+  /** Lo que haría ahora el navegador: el clic automático de un script, o marcar «Recordar este dispositivo». */
+  siguienteAccion(ultima: string, hechos: Set<string>): Accion | null {
+    const delta = parseDelta(ultima);
+    const scripts = delta ? delta.filter((d) => /script/i.test(d.tipo)).map((d) => d.contenido).join("\n") : "";
+    for (const m of scripts.matchAll(/\$\(\s*['"]#([\w$-]+)['"]\s*\)\.click\(\)|getElementById\(\s*['"]([\w$-]+)['"]\s*\)\.click\(\)/g)) {
+      const id = m[1] ?? m[2];
+      const c = campos(this.dom).find((x) => x.id === id && x.name);
+      if (c && !hechos.has(c.name)) return { destino: c.name, boton: { name: c.name, value: c.value }, control: c.name };
+    }
+    const radio = opcionRecordar(this.dom);
+    if (radio && !hechos.has(radio.name)) return { destino: radio.name, marcar: { name: radio.campo, value: radio.value }, control: radio.campo };
+    const boton = botonConfiar(this.dom);
+    if (boton && !boton.campo && !hechos.has(boton.name) && /CtlConfiar/i.test(boton.name)) {
+      return boton.postBack ? { destino: boton.name, control: boton.name } : { destino: boton.name, boton: { name: boton.name, value: boton.value }, control: boton.name };
+    }
+    return null;
+  }
+  private panelDe(nombre: string) {
+    return this.paneles.find((p) => {
+      const e = elemento(this.dom, p.cid);
+      return e && campos(this.dom.slice(e.dentro, e.fin)).some((c) => c.name === nombre);
+    });
+  }
+  esAsincrono(a: Accion) { return !!this.panelDe(a.control) || this.asincronos.includes(a.destino); }
+  /** Campos que enviaría el navegador para esa acción. */
+  datos(a: Accion, asincrono: boolean): Record<string, string> {
+    const d: Record<string, string> = {};
+    for (const c of campos(this.dom)) {
+      if (!c.name || c.tag !== "input") continue;
+      if (["hidden", "text", "email", "password", "tel", "number"].includes(c.type)) d[c.name] = c.value;
+    }
+    Object.assign(d, selects(this.dom), this.ocultos);
+    d.__EVENTTARGET = ""; d.__EVENTARGUMENT = "";
+    if (a.boton) d[a.boton.name] = a.boton.value; else d.__EVENTTARGET = a.destino;
+    if (a.marcar) d[a.marcar.name] = a.marcar.value;
+    if (asincrono) { d[this.sm] = `${this.panelDe(a.control)?.uid ?? this.sm}|${a.destino}`; d.__ASYNCPOST = "true"; }
+    return d;
+  }
+}
+
 export class WodBusterError extends Error {}
 export class LoginError extends WodBusterError {}
 export class SinPresupuesto extends WodBusterError {}
@@ -342,41 +441,36 @@ export class WodBuster {
     }
     let res = this.interpreta(this.compruebaLogin(r1), formulario);
     if (r1.location) res.redireccion = r1.location;
-    let fallo2 = "";
+    // Pasos siguientes, como el navegador: WodBuster pulsa solo un botón oculto (CtlLoginComplete) con un script
+    // y luego puede preguntar «¿Recordar este dispositivo?». Se reproduce la página tal como queda en el navegador.
     const textoPaso1 = this.ultimaRespuesta;
-    const confiar = res.html.includes("CtlConfiar") ? botonConfiar(res.html) : null;
-    if (confiar) {
-      // Paso 2: "recordar este dispositivo". La web lo envía con JavaScript; probamos las formas posibles en orden.
-      const ajax = !r1.previo;
-      for (const c of campos(res.html)) if (c.name && c.tag === "input" && ["hidden", "text"].includes(c.type)) formulario[c.name] = c.value;
-      const completar = cs.find((c) => /CtlLoginComplete$/i.test(c.name))?.name;
-      const intentos: { destino: string; boton: boolean }[] = [];
-      if (confiar.campo && completar) intentos.push({ destino: completar, boton: true });
-      intentos.push({ destino: confiar.name, boton: !confiar.postBack });
-      if (confiar.campo && completar) intentos.push({ destino: completar, boton: false });
-      const errores: string[] = [];
-      for (const it of intentos) {
-        const datos: Record<string, string> = { ...formulario };
-        if (it.boton) datos[it.destino] = it.destino === confiar.name ? confiar.value : "";
-        else { datos.__EVENTTARGET = it.destino; datos.__EVENTARGUMENT = it.destino === confiar.name ? confiar.argumento : ""; }
-        if (confiar.campo) datos[confiar.campo] = confiar.value;
-        if (ajax) { datos[sm] = `${sm}|${it.destino}`; datos.__ASYNCPOST = "true"; }
-        const r2 = await this.postLogin(loginUrl, datos, ajax);
-        if (r2.status === 400 || r2.status === 500) { errores.push(`${it.destino.split("$").pop()}${it.boton ? "(botón)" : "(postback)"}: HTTP ${r2.status}`); continue; }
+    const pagina = new PaginaAsp(html, sm);
+    pagina.aplica(textoPaso1);
+    const hechos = new Set<string>();
+    const fallos: string[] = [];
+    for (let ronda = 0; ronda < 3 && !res.redireccion; ronda++) {
+      const accion = pagina.siguienteAccion(this.ultimaRespuesta, hechos);
+      if (!accion) break;
+      hechos.add(accion.destino);
+      let hecho = false;
+      for (const asincrono of pagina.esAsincrono(accion) ? [true, false] : [false, true]) {
+        const r = await this.postLogin(loginUrl, pagina.datos(accion, asincrono), asincrono);
+        if (r.status === 400 || r.status === 500) { fallos.push(`${accion.destino.split("$").pop()} (${asincrono ? "AJAX" : "formulario"}): HTTP ${r.status}`); continue; }
         try {
-          res = this.interpreta(this.compruebaLogin(r2), formulario);
-          if (r2.location) res.redireccion = r2.location;
-          errores.length = 0;
+          res = this.interpreta(this.compruebaLogin(r), pagina.ocultos);
+          if (r.location) res.redireccion = r.location;
+          pagina.aplica(r.texto);
+          hecho = true;
         } catch (e) {
           if (e instanceof LoginError) throw e;
-          errores.push(`${it.destino.split("$").pop()}: ${(e as Error).message}`);
+          fallos.push(`${accion.destino.split("$").pop()}: ${(e as Error).message}`);
         }
         break;
       }
-      if (errores.length) fallo2 = ` Paso «recordar dispositivo» (${confiar.controles.join(", ")}): ${errores.join("; ")}. Pistas: ${pistasConfiar(textoPaso1)}`;
-    } else if (res.html.includes("CtlConfiar")) {
-      fallo2 = ` WodBuster pidió confirmar el dispositivo pero no encontré el botón (controles: ${campos(res.html).map((c) => c.name || c.id).filter(Boolean).join(", ").slice(0, 200)}). Pistas: ${pistasConfiar(textoPaso1)}`;
+      if (!hecho) break;
+      fallos.length = 0;
     }
+    const fallo2 = fallos.length ? ` Pasos tras la contraseña: ${fallos.join("; ")}. Pistas: ${pistasConfiar(textoPaso1)}` : "";
     if (res.redireccion) {
       await this.pideSiguiendo(new URL(res.redireccion, loginUrl).toString()).then((x) => x.r.arrayBuffer().catch(() => {}));
     }

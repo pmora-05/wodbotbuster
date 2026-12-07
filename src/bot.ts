@@ -82,6 +82,15 @@ export class BotDO extends DurableObject<Env> {
   // ------------------------------------------------------------------ alarmas
   async alarm() {
     try {
+      if (await this.ctx.storage.get("pruebaAlarma")) {
+        await this.ctx.storage.delete("pruebaAlarma");
+        const cfg = await this.config();
+        const wb = await this.cliente(cfg);
+        try { this.log("info", `Prueba · bot en segundo plano: ${await wb.sondeo(local(Date.now(), cfg.zona).fecha)}`); }
+        catch (e: any) { this.log("info", `Prueba · bot en segundo plano: error ${e?.message ?? e}`); }
+        await this.guardaCookies(wb);
+        return;
+      }
       await this.tick();
     } catch (e: any) {
       this.log("error", `Error interno: ${e?.message ?? e}`);
@@ -494,6 +503,17 @@ export class BotDO extends DurableObject<Env> {
         case "GET /estado": return json(await this.estado());
         case "PUT /config": return json(await this.guardaConfig(await request.json()));
         case "POST /probar": return json(await this.probar());
+        case "POST /prueba-vigilancia": {
+          const cfg = await this.config();
+          const wb = await this.cliente(cfg);
+          await wb.asegurarSesion();
+          const r = await wb.sondeo(local(Date.now(), cfg.zona).fecha);
+          await this.guardaCookies(wb);
+          this.log("info", `Prueba · desde la app: ${r}`);
+          await this.ctx.storage.put("pruebaAlarma", 1);
+          await this.ctx.storage.setAlarm(Date.now() + 2000);
+          return json({ ok: true, app: r });
+        }
         case "POST /probar-email": return json(await this.probarEmail());
         case "GET /horario": return json(await this.horario(url.searchParams.get("fecha") ?? ""));
         case "POST /accion": return json(await this.accionManual(await request.json()));

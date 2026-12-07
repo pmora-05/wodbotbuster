@@ -441,6 +441,11 @@ function vistaAjustes() {
     h("div", { class: "lista" },
       campo("Mirar cada (segundos, mínimo 8)", h("input", { type: "number", min: 8, max: 600, inputmode: "numeric", value: c.intervaloVigilanciaS, onchange: num(c, "intervaloVigilanciaS") })),
       filaInterruptor("Apuntarme a la lista de espera", "Si la clase está llena (función experimental)", c.listaEspera, (v) => (c.listaEspera = v))),
+    h("div", { class: "botones" }, h("button", { class: "btn", onclick: (e) => conCarga(e.target, async () => {
+      await api("/prueba-vigilancia", { method: "POST" });
+      toast("Prueba lanzada: mira Actividad en Inicio en unos segundos");
+      setTimeout(() => { refresca(); }, 5000);
+    }) }, "Probar la vigilancia")),
     h("p", { class: "ayuda" }, "Cuanto más bajo, antes cogerás una plaza que se libere, pero más veces se consulta WodBuster. Si consulta demasiado a menudo, WodBuster bloquea al bot un rato: recomendado 10–15 s."),
     h("div", { class: "botones" }, guardaBtn(() => guardar({ config: { intervaloVigilanciaS: c.intervaloVigilanciaS, listaEspera: c.listaEspera } }))),
 

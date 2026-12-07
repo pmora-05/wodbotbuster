@@ -639,6 +639,19 @@ export class WodBuster {
     try { return JSON.parse(texto); } catch { throw new WodBusterError(`${nombre}: respuesta inesperada (¿Cloudflare?)`); }
   }
 
+  /** Una consulta del horario sin lanzar errores, para comparar contextos (diagnóstico). */
+  async sondeo(fecha: Fecha): Promise<string> {
+    const r = await this.pide(`${this.boxUrl}/athlete/handlers/LoadClass.ashx?ticks=${ticks(fecha)}&idu=&_=${Date.now()}`, { headers: {
+      "Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest",
+      "Referer": `${this.boxUrl}/athlete/reservas.aspx`,
+    } });
+    const t = await r.text().catch(() => "");
+    const cf = r.headers.get("cf-mitigated");
+    let tipo = "otra cosa";
+    try { JSON.parse(t); tipo = "horario OK"; } catch { if (esBloqueo(r.status, t)) tipo = "desafío anti-bots"; }
+    return `HTTP ${r.status} · ${tipo}${cf ? ` · cf-mitigated=${cf}` : ""}${r.headers.get("Location") ? ` · → ${r.headers.get("Location")}` : ""}`;
+  }
+
   async diaRaw(fecha: Fecha): Promise<any> {
     return this.json(`LoadClass.ashx?ticks=${ticks(fecha)}&idu=&_=${Date.now()}`);
   }

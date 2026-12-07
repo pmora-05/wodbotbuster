@@ -474,7 +474,7 @@ function vistaAjustes() {
 async function diagnosticoLogin() {
   const texto = JSON.stringify(await api("/diagnostico-login"), null, 1);
   abreHoja("Diagnóstico del login", () => h("div", {},
-    h("p", { class: "ayuda", style: "margin:0 4px 10px" }, "Así ve WodBot la página de login de WodBuster. No incluye tu contraseña ni los valores de los campos. Cópialo y pásaselo a quien mantiene WodBot."),
+    h("p", { class: "ayuda", style: "margin:0 4px 10px" }, "Así ve WodBot la página de login de WodBuster y lo que responde al intentar entrar (te puede llegar un email de «nuevo inicio de sesión»). No incluye tu contraseña, tu email ni los valores de seguridad. Cópialo y pásaselo a quien mantiene WodBot."),
     h("pre", { style: "white-space:pre-wrap;word-break:break-all;font-size:12px;background:var(--superficie);border:1px solid var(--borde);border-radius:var(--radio-peq);padding:12px;max-height:50dvh;overflow:auto" }, texto),
     h("div", { class: "botones" }, h("button", { class: "btn primario ancho", onclick: async () => {
       try { await navigator.clipboard.writeText(texto); toast("Copiado"); } catch { toast("No se pudo copiar: selecciona el texto a mano", true); }

@@ -436,7 +436,34 @@ export class WodBuster {
   /** Página de login resumida, para diagnosticar (no envía credenciales). */
   async diagnosticoLogin() {
     const { r, url } = await this.pideSiguiendo(`${this.origin}/account/login.aspx`);
-    return analizaPagina(await r.text(), r.status, url);
+    const pagina = analizaPagina(await r.text(), r.status, url);
+    if (!this.usuario || !this.password) return { ...pagina, intentoLogin: "sin credenciales guardadas" };
+    // Intento real de login registrando cada paso (sin contraseña, email ni valores de seguridad)
+    this.traza = [];
+    let resultado = "ok";
+    try { await this.login(); } catch (e) { resultado = (e as Error).message; }
+    const traza = this.traza;
+    this.traza = null;
+    return { intentoLogin: { resultado: resultado.split(this.usuario).join("<email>"), pasos: traza }, ...pagina };
+  }
+
+  /** Registro de los envíos del login para el diagnóstico (null = no se registra). */
+  private traza: unknown[] | null = null;
+
+  private anotaPaso(datos: Record<string, string>, ajax: boolean, r: RespuestaLogin) {
+    if (!this.traza) return;
+    const sensibles = /RequestVerificationToken|VIEWSTATE|EVENTVALIDATION|IoPassword|IoEmail|cIoUid/i;
+    const limpia = (t: string) => t.split(this.usuario).join("<email>").replace(/(\svalue=")([^"]{24,})"/gi, (_m, a, v) => `${a}<${v.length} car.>"`);
+    const enviado: Record<string, string> = {};
+    for (const [k, v] of Object.entries(datos)) enviado[k] = sensibles.test(k) ? `<${v.length} car.>` : v;
+    const delta = parseDelta(r.texto);
+    const respuesta = delta
+      ? delta.filter((d) => d.tipo !== "hiddenField" || !sensibles.test(d.id)).map((d) => ({
+          tipo: d.tipo, id: d.id,
+          contenido: limpia(d.contenido).slice(0, d.tipo === "updatePanel" || d.tipo === "scriptBlock" || d.tipo === "scriptStartupBlock" ? 4000 : 300),
+        }))
+      : limpia(texto(r.texto)).slice(0, 600);
+    this.traza.push({ ajax, enviado, status: r.status, location: r.location, bytes: r.texto.length, respuesta });
   }
 
   private async postLogin(url: string, datos: Record<string, string>, ajax: boolean): Promise<RespuestaLogin> {
@@ -453,7 +480,9 @@ export class WodBuster {
     }
     const r = await this.pide(url, { method: "POST", body: new URLSearchParams(datos), headers });
     const loc = r.headers.get("Location") ?? undefined;
-    return { status: r.status, texto: await r.text().catch(() => ""), location: r.status >= 300 && r.status < 400 ? loc : undefined };
+    const res = { status: r.status, texto: await r.text().catch(() => ""), location: r.status >= 300 && r.status < 400 ? loc : undefined };
+    this.anotaPaso(datos, ajax, res);
+    return res;
   }
 
   /** Errores HTTP del envío del login, con lo que dijo WodBuster para poder diagnosticarlo. */

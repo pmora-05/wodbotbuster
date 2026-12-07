@@ -199,6 +199,21 @@ describe("login en WodBuster", () => {
     expect(JSON.stringify(d)).not.toContain('"tok"');
   });
 
+  it("el diagnóstico registra el intento de login sin contraseña, email ni tokens", async () => {
+    const panel = '<p>Hola yo@x.com</p><input type="radio" name="a$CtlConfiar$dispositivo" value="CtlSeguro" onclick="x()" /> Recordar';
+    simula([[200, PAGINA], [200, PAGINA], [200, delta(["updatePanel", "p", panel], ["hiddenField", "__EVENTVALIDATION", "secreto-ev"], ["scriptBlock", "ScriptPath", "f()"])], [400, "{}"], [400, "{}"], [400, "{}"],
+      [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA], [302, "", { Location: "/account/login.aspx" }], [200, PAGINA]]);
+    const d: any = await wb().diagnosticoLogin();
+    const t = JSON.stringify(d);
+    expect(d.intentoLogin.resultado).toMatch(/recordar dispositivo/);
+    expect(d.intentoLogin.pasos).toHaveLength(4);
+    expect(d.intentoLogin.pasos[0].enviado["ctl00$ctl00$body$body$CtlLogin$CtlAceptar"]).toBe("Aceptar");
+    expect(d.intentoLogin.pasos[1].enviado["a$CtlConfiar$dispositivo"]).toBe("CtlSeguro");
+    expect(t).toContain('onclick=\\"x()\\"');
+    expect(t).toContain("scriptBlock");
+    for (const prohibido of ['"pw"', "yo@x.com", '"tok"', "secreto-ev"]) expect(t).not.toContain(prohibido);
+  });
+
   it("lee las respuestas parciales de ASP.NET", () => {
     expect(parseDelta(delta(["hiddenField", "__VIEWSTATEC", "a|b"], ["pageRedirect", "", "%2fx"])))
       .toEqual([{ tipo: "#", id: "", contenido: "4" }, { tipo: "hiddenField", id: "__VIEWSTATEC", contenido: "a|b" }, { tipo: "pageRedirect", id: "", contenido: "%2fx" }]);

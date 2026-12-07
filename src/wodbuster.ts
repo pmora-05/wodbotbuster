@@ -123,6 +123,12 @@ export interface Clase {
   reservada: boolean;
   llena: boolean;
   libres: number;
+  /** Ya estás en la lista de espera ("Avisar") de esta clase */
+  enEspera: boolean;
+  /** WodBuster ofrece el botón "Avisar" (clase llena) */
+  avisable: boolean;
+  /** Personas en la lista de espera */
+  listaEspera: number;
   /** Campos numéricos de WodBuster de la clase, para diagnosticar */
   crudo?: string;
 }
@@ -156,7 +162,12 @@ export function parseDia(fecha: Fecha, data: any): Dia {
         id: v.Id, fecha, hora: hora.length === 5 ? hora + ":00" : hora,
         nombre: String(v.Nombre ?? item.Nombre ?? v.NombreE ?? item.NombreE ?? "Clase").trim(),
         plazas, ocupadas, estado, reservada,
-        llena: !reservada && plazas > 0 && ocupadas >= plazas,
+        // Estados reales: Inscribible (hay plaza), Borrable (reservada), Cambiable, Avisable (llena: se puede pedir aviso),
+        // "" con BorrableAviso (ya estás en la lista de espera), NoAvisable (llena sin lista de espera)
+        llena: !reservada && (estado === "Avisable" || estado === "NoAvisable" || (plazas > 0 && ocupadas >= plazas)),
+        enEspera: item.BorrableAviso === true,
+        avisable: estado === "Avisable",
+        listaEspera: Number(v.AtletasEnListaDeEspera ?? 0) || 0,
         crudo: Object.entries(v).filter(([k, x]) => k !== "Id" && (typeof x === "number" || typeof x === "boolean" || Array.isArray(x)))
           .map(([k, x]) => `${k}=${Array.isArray(x) ? `[${x.length}]` : x}`).join(" ").slice(0, 200),
         libres: Math.max(0, plazas - ocupadas),
@@ -626,7 +637,7 @@ export class WodBuster {
     if (conIdu && this.idAtleta) ruta += `&idu=${this.idAtleta.replace(/-/g, "")}`;
     ruta += `&_=${Date.now()}`;
     const d = await this.json(ruta);
-    return { ok: !!d?.Res?.EsCorrecto, mensaje: String(d?.Res?.ErrorMsg ?? "") };
+    return { ok: !!d?.Res?.EsCorrecto, mensaje: String(d?.Res?.ErrorMsg ?? d?.Error ?? "") };
   }
 
   reservar(c: Clase, mover = false) {
@@ -682,8 +693,24 @@ export class WodBuster {
     return salida;
   }
 
-  /** EXPERIMENTAL: botón "Avisar" de WodBuster (lista de espera / aviso de plaza libre). */
-  listaEspera(c: Clase) {
-    return this.accion("Calendario_Avisar.ashx", c);
+  /** Botón "Avisar" de WodBuster: entrar en la lista de espera de una clase llena.
+   *  Si va bien, WodBuster devuelve el horario del día (sin "Res"); si no, un campo "Error". */
+  async listaEspera(c: Clase): Promise<Resultado> {
+    const d = await this.json(`Calendario_Avisar.ashx?id=${c.id}&ticks=${ticks(c.fecha)}&idu=&_=${Date.now()}`);
+    if (d?.Error) return { ok: false, mensaje: String(d.Error) };
+    if (d?.Res && d.Res.EsCorrecto === false) return { ok: false, mensaje: String(d.Res.ErrorMsg ?? "") };
+    if (Array.isArray(d?.Data)) {
+      const ahora = parseDia(c.fecha, d).clases.find((x) => x.id === c.id);
+      if (ahora && !ahora.enEspera && !ahora.reservada) return { ok: false, mensaje: "WodBuster no te apuntó a la lista de espera" };
+    }
+    return { ok: true, mensaje: "" };
+  }
+
+  /** Botón "No avisar": salir de la lista de espera. */
+  async salirListaEspera(c: Clase): Promise<Resultado> {
+    const d = await this.json(`Calendario_NoAvisar.ashx?id=${c.id}&ticks=${ticks(c.fecha)}&idu=&_=${Date.now()}`);
+    if (d?.Error) return { ok: false, mensaje: String(d.Error) };
+    if (d?.Res && d.Res.EsCorrecto === false) return { ok: false, mensaje: String(d.Res.ErrorMsg ?? "") };
+    return { ok: true, mensaje: "" };
   }
 }

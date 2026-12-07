@@ -86,3 +86,32 @@ describe("cookies", () => {
     expect(j.cabecera(new URL("https://mibox.wodbuster.com/"))).toBe("");
   });
 });
+
+describe("estados reales de WodBuster (diciembre 2026)", () => {
+  const item = (estado: string, id: number, nombre: string, plazas: number, ocupadas: number, extra: Record<string, unknown> = {}) => ({
+    TipoEstado: estado, BorrableAviso: false, ...extra,
+    Valor: { Id: id, Nombre: nombre, Plazas: plazas, AtletasEntrenando: Array(ocupadas).fill({}), AtletasEnListaDeEspera: 0 },
+  });
+  const dia = parseDia("2026-12-09", { Data: [{ Hora: "19:30:00", Valores: [
+    item("Avisable", 19137, "CROSS TRAINING", 16, 16),
+    item("", 19138, "OPEN BOX", 3, 3, { BorrableAviso: true }),
+  ] }, { Hora: "20:30:00", Valores: [item("Inscribible", 19139, "CROSS TRAINING", 16, 14)] }] });
+
+  it("Avisable = llena y se puede pedir aviso", () => {
+    const c = dia.clases.find((x) => x.id === 19137)!;
+    expect(c.llena && c.avisable && !c.enEspera).toBe(true);
+  });
+  it("estado vacío con BorrableAviso = ya estás en la lista de espera", () => {
+    const c = buscaClase(dia, { hora: "19:30", clase: { tipo: "open box" } })!;
+    expect(c.id).toBe(19138);
+    expect(c.enEspera && c.llena && !c.avisable).toBe(true);
+  });
+  it("si se libera una plaza estando en espera, deja de estar llena", () => {
+    const d = parseDia("2026-12-09", { Data: [{ Hora: "19:30:00", Valores: [item("", 19138, "OPEN BOX", 3, 2, { BorrableAviso: true })] }] });
+    expect(d.clases[0].llena).toBe(false);
+    expect(d.clases[0].enEspera).toBe(true);
+  });
+  it("Inscribible con plazas = libre", () => {
+    expect(dia.clases.find((x) => x.id === 19139)!.llena).toBe(false);
+  });
+});

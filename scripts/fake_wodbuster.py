@@ -38,8 +38,13 @@ def clases_del_dia(tk: int):
                                                 ("20:00:00", "Open", 3, 10, 10 - ESTADO["plazas_libres_20"])):
         cid = tk // 86400 * 10 + cid
         mia = ESTADO["reservas"].get(f"{tk}:{cid}")
-        data.append({"Hora": hora, "Valores": [{"TipoEstado": "Borrable" if mia else "Inscribible", "Valor": {
-            "Id": cid, "Nombre": nombre, "Plazas": plazas, "AtletasEntrenando": [{}] * (ocupadas + (1 if mia else 0))}}]})
+        total = ocupadas + (1 if mia else 0)
+        espera = cid in ESTADO["esperas"]
+        # Estados reales: Borrable (tuya), Inscribible (hay plaza), Avisable (llena), "" + BorrableAviso (en espera)
+        estado = "Borrable" if mia else ("" if espera else ("Inscribible" if total < plazas else "Avisable"))
+        data.append({"Hora": hora, "Valores": [{"TipoEstado": estado, "BorrableAviso": espera and not mia, "Valor": {
+            "Id": cid, "Nombre": nombre, "Plazas": plazas, "AtletasEntrenando": [{}] * total,
+            "AtletasEnListaDeEspera": 1 if espera else 0}}]})
     return {"Data": data}
 
 
@@ -95,7 +100,12 @@ class WB(BaseHTTPRequestHandler):
             elif h == "Calendario_Borrar.ashx":
                 ok = q.get("idu") == [ATLETA] and ESTADO["reservas"].pop(f"{tk}:{cid}", None) is not None
             else:
-                ESTADO["esperas"].append(cid)
+                # Como el real: devuelve el horario del día, sin "Res"
+                if cid not in ESTADO["esperas"]:
+                    ESTADO["esperas"].append(cid)
+                return self.envia(200, json.dumps(clases_del_dia(tk)), ctype="application/json")
+            if ok and h == "Calendario_Inscribir.ashx" and cid in ESTADO["esperas"]:
+                ESTADO["esperas"].remove(cid)
             return self.envia(200, json.dumps({"Res": {"EsCorrecto": ok, "ErrorMsg": msg}}), ctype="application/json")
         self.envia(404)
 

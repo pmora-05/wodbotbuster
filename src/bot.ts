@@ -226,10 +226,16 @@ export class BotDO extends DurableObject<Env> {
   }
 
   private async apuntarListaEspera(cfg: Config, wb: WodBuster, o: Objetivo, dia: Dia) {
-    if (!cfg.listaEspera || !o.clase.vigilar || this.tieneMarca(`espera:${o.clave}`)) return;
     const clase = buscaClase(dia, o);
     if (!clase || clase.reservada) return;
-    this.marca(`espera:${o.clave}`);
+    if (clase.enEspera) { this.marca(`espera:${o.clave}`); return; } // ya estás en la lista (desde el bot o desde la app)
+    if (!cfg.listaEspera || !o.clase.vigilar || !clase.avisable) return;
+    // Si un intento falló, se reintenta cada 2 minutos (como mucho 5 veces)
+    const intentos = Number(this.tieneMarca(`espera-int:${o.clave}`) ?? 0);
+    const ultimo = Number(this.tieneMarca(`espera-ts:${o.clave}`) ?? 0);
+    if (this.tieneMarca(`espera:${o.clave}`) || intentos >= 5 || Date.now() - ultimo < 120_000) return;
+    this.marca(`espera-int:${o.clave}`, String(intentos + 1));
+    this.marca(`espera-ts:${o.clave}`, String(Date.now()));
     let ok = false, motivo = "";
     try {
       const r = await wb.listaEspera(clase);
@@ -239,10 +245,12 @@ export class BotDO extends DurableObject<Env> {
       motivo = e?.message ?? String(e);
     }
     const que = `${clase.nombre} ${fechaCorta(o.fecha)} ${hhmm(o.hora)}`;
+    if (ok) this.marca(`espera:${o.clave}`);
+    else this.log("aviso", `No pude ponerte en «Avisar» en ${que} (intento ${intentos + 1}/5): ${motivo || "sin mensaje"}`);
     if (ok) {
       await this.notificar("lista_espera", `En lista de espera: ${que}`,
         `La clase ${que} está llena (${clase.ocupadas}/${clase.plazas}). Te he apuntado a la lista de espera de WodBuster y además la vigilo cada ~${cfg.intervaloVigilanciaS} s para reservar en cuanto haya hueco.`);
-    } else {
+    } else if (intentos === 0) {
       await this.notificar("lleno", `Clase llena: ${que}`,
         `La clase ${que} está llena (${clase.ocupadas}/${clase.plazas}). No pude apuntarte a la lista de espera (${motivo || "WodBuster no lo permite para esta clase"}), pero la vigilo cada ~${cfg.intervaloVigilanciaS} s y la reservo si alguien cancela.`);
     }
@@ -374,10 +382,16 @@ export class BotDO extends DurableObject<Env> {
           continue;
         }
         // Lo que ve el bot de cada clase vigilada, en Actividad cada vez que cambia
-        const visto = `${clase.ocupadas}/${clase.plazas} · ${clase.estado || "sin estado"}`;
+        const visto = `${clase.ocupadas}/${clase.plazas} · ${clase.estado || "sin estado"}${clase.enEspera ? " · en lista de espera" : ""}${clase.listaEspera ? ` · ${clase.listaEspera} esperando` : ""}`;
+        const mismas = dia.clases.filter((x) => hhmm(x.hora) === hhmm(o.hora));
+        if (!o.clase.tipo && mismas.length > 1 && !this.tieneMarca(`ambigua:${o.clave}`)) {
+          this.marca(`ambigua:${o.clave}`);
+          await this.notificar("error", `Hay varias clases a las ${hhmm(o.hora)}`,
+            `El ${fechaCorta(o.fecha)} a las ${hhmm(o.hora)} hay ${mismas.map((x) => x.nombre).join(" y ")}. Estoy usando ${clase.nombre}. Si querías otra, edita la clase en «Mis clases» y escribe su tipo (por ejemplo «${mismas.find((x) => x !== clase)?.nombre ?? ""}»).`);
+        }
         if (this.tieneMarca(`seg:${o.clave}`) !== visto) {
           this.marca(`seg:${o.clave}`, visto);
-          this.log("info", `Vigilando ${describe(o)}: ${visto}${clase.llena ? " (llena)" : " → intento reservar"}${clase.crudo ? ` [${clase.crudo}]` : ""}`);
+          this.log("info", `Vigilando ${clase.nombre} ${fechaCorta(o.fecha)} ${hhmm(o.hora)}: ${visto}${clase.llena ? " (llena)" : " → intento reservar"}`);
         }
         if (clase.llena) { await this.apuntarListaEspera(cfg, wb, o, dia); continue; }
         const r = await this.intentaReservar(cfg, wb, o, dia, "vigilancia");
@@ -659,6 +673,9 @@ export class BotDO extends DurableObject<Env> {
     } else if (b.accion === "espera") {
       r = await wb.listaEspera(clase);
       if (r.ok) { this.marca(`espera:${clave}`); this.log("lista_espera", `Lista de espera: ${que}`); }
+    } else if (b.accion === "noespera") {
+      r = await wb.salirListaEspera(clase);
+      if (r.ok) { this.sql.exec("DELETE FROM marcas WHERE k = ?", `espera:${clave}`); this.log("lista_espera", `Fuera de la lista de espera: ${que}`); }
     } else throw new Error("Acción no válida");
     await this.guardaCookies(wb);
     if (!r.ok) throw new WodBusterError(r.mensaje || "WodBuster no lo permitió");

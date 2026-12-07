@@ -310,19 +310,21 @@ function vistaHorario() {
   else if (!horario.datos.publicado) cuerpo = h("div", { class: "lista" }, h("div", { class: "vacio" }, "Este día aún no está publicado" + (horario.datos.primeraHoraPublicacion ? ` (WodBuster dice que abre: ${horario.datos.primeraHoraPublicacion})` : ".")));
   else {
     cuerpo = h("div", { class: "lista" }, horario.datos.clases.map((c) => {
-      const chip = c.reservada ? h("span", { class: "chip ok" }, "Reservada") : c.llena ? h("span", { class: "chip error" }, "Llena") : h("span", { class: "chip" }, `${c.libres} libres`);
+      const chip = c.reservada ? h("span", { class: "chip ok" }, "Reservada") : c.enEspera ? h("span", { class: "chip aviso" }, "En espera") : c.llena ? h("span", { class: "chip error" }, "Llena") : h("span", { class: "chip" }, `${c.libres} libres`);
       const accion = (nombre, texto, cls = "") => h("button", { class: "btn peq " + cls, onclick: (e) => conCarga(e.target, async () => {
         await api("/accion", { method: "POST", body: { accion: nombre, fecha: c.fecha, id: c.id } });
-        toast({ reservar: "Reservada", cancelar: "Cancelada", espera: "Apuntada a la lista de espera" }[nombre]);
+        toast({ reservar: "Reservada", cancelar: "Cancelada", espera: "Apuntada a la lista de espera", noespera: "Fuera de la lista de espera" }[nombre]);
         cargaHorario(c.fecha);
       }) }, texto);
       const yaEnMisClases = est.config.clases.some((x) => hora5(x.hora) === hora5(c.hora) && (x.fecha === c.fecha || x.dias.includes(diaSemana(c.fecha))));
       return h("div", { class: "fila", style: "flex-wrap:wrap" },
         h("div", { class: "hora-grande" }, hora5(c.hora)),
-        h("div", { class: "crece" }, h("div", { class: "titulo" }, c.nombre), h("div", { class: "detalle" }, `${c.ocupadas}/${c.plazas} plazas`)),
+        h("div", { class: "crece" }, h("div", { class: "titulo" }, c.nombre), h("div", { class: "detalle" }, `${c.ocupadas}/${c.plazas} plazas` + (c.listaEspera ? ` · ${c.listaEspera} en espera` : ""))),
         chip,
         h("div", { class: "botones", style: "width:100%;margin-top:4px" },
-          c.reservada ? accion("cancelar", "Cancelar", "peligro") : c.llena ? accion("espera", "Lista de espera") : accion("reservar", "Reservar", "primario"),
+          c.reservada ? accion("cancelar", "Cancelar", "peligro")
+            : c.enEspera ? (c.llena ? accion("noespera", "No avisar", "peligro") : accion("reservar", "Reservar", "primario"))
+            : c.avisable ? accion("espera", "Avisar") : c.llena ? null : accion("reservar", "Reservar", "primario"),
           yaEnMisClases ? null : h("button", { class: "btn peq", onclick: (e) => conCarga(e.target, async () => {
             await guardar({ config: { clases: [...est.config.clases, { dias: [diaSemana(c.fecha)], hora: c.hora, tipo: c.nombre, reservar: true, vigilar: true }] } },
               `Añadida: ${DIAS[diaSemana(c.fecha)]} ${hora5(c.hora)}`);

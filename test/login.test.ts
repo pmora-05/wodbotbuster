@@ -248,3 +248,24 @@ describe("login en WodBuster", () => {
     expect(parseDelta("<html>")).toBeNull();
   });
 });
+
+describe("Avisar (lista de espera)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const clase: any = { id: 19138, fecha: "2026-12-09", hora: "19:30:00" };
+  const dia = (borrableAviso: boolean) => JSON.stringify({ Data: [{ Hora: "19:30:00", Valores: [{ TipoEstado: borrableAviso ? "" : "Avisable", BorrableAviso: borrableAviso,
+    Valor: { Id: 19138, Nombre: "OPEN BOX", Plazas: 3, AtletasEntrenando: [{}, {}, {}] } }] }] });
+  const json = (body: string): [number, string, Record<string, string>] => [200, body, { "Content-Type": "application/json" }];
+  const wb = () => new WodBuster("https://box.wodbuster.com", "yo@x.com", "pw", new Cookies([{ name: "s", value: "1", domain: "wodbuster.com", hostOnly: false, path: "/" }]));
+
+  it("si WodBuster devuelve el día con la clase en espera, es un éxito (aunque no traiga Res)", async () => {
+    const f = simula([json(dia(true))]);
+    expect(await wb().listaEspera(clase)).toEqual({ ok: true, mensaje: "" });
+    expect(String(f.mock.calls[0][0])).toMatch(/\/athlete\/handlers\/Calendario_Avisar\.ashx\?id=19138&ticks=\d+&idu=&_=/);
+  });
+  it("si devuelve Error o la clase no queda en espera, falla con el motivo", async () => {
+    simula([json('{"Error":"No hay lista de espera"}')]);
+    expect(await wb().listaEspera(clase)).toEqual({ ok: false, mensaje: "No hay lista de espera" });
+    simula([json(dia(false))]);
+    expect((await wb().listaEspera(clase)).ok).toBe(false);
+  });
+});

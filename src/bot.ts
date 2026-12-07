@@ -38,7 +38,7 @@ export class BotDO extends DurableObject<Env> {
   // ------------------------------------------------------------------ almacenamiento
   private async config(): Promise<Config> {
     const c = { ...CONFIG_INICIAL, ...((await this.ctx.storage.get<Config>("config")) ?? {}) };
-    c.intervaloVigilanciaS = Math.min(600, Math.max(3, +c.intervaloVigilanciaS || 5)); // más rápido, WodBuster bloquea
+    c.intervaloVigilanciaS = Math.min(600, Math.max(2, +c.intervaloVigilanciaS || 3)); // más rápido, WodBuster bloquea
     return c;
   }
   private async secretos(): Promise<Secretos> {
@@ -133,6 +133,19 @@ export class BotDO extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Math.max(ahora + 200, Math.min(...candidatos)));
   }
 
+  /** Segundos que se suman al intervalo tras rechazos recientes de WodBuster (baja solo con el tiempo). */
+  private async ritmoExtra(): Promise<number> {
+    const extra = (await this.ctx.storage.get<number>("ritmoExtra")) ?? 0;
+    if (!extra) return 0;
+    const pasados = Math.floor((Date.now() - ((await this.ctx.storage.get<number>("ultimo403")) ?? 0)) / (10 * 60_000));
+    const ahora = Math.max(0, extra - 2 * pasados);
+    if (ahora !== extra) {
+      await this.ctx.storage.put("ritmoExtra", ahora);
+      await this.ctx.storage.put("ultimo403", Date.now());
+    }
+    return ahora;
+  }
+
   /** Un dispositivo con la app abierta ha llamado hace poco: él despierta al bot (WodBuster solo deja pasar así). */
   private async hayVigilante(): Promise<boolean> {
     return Date.now() - ((await this.ctx.storage.get<number>("latido")) ?? 0) < 3 * 60_000;
@@ -175,7 +188,7 @@ export class BotDO extends DurableObject<Env> {
         const hayAlgo = await this.vigilar(cfg, wb);
         const frenado = origen === "alarma" && Date.now() < ((await this.ctx.storage.get<number>("frenoHasta")) ?? 0);
         if (!frenado) await this.ctx.storage.delete(["freno", "frenoHasta"]);
-        const base = cfg.intervaloVigilanciaS * 1000 * (frenado ? ((await this.ctx.storage.get<number>("freno")) ?? 1) : 1);
+        const base = (cfg.intervaloVigilanciaS + (await this.ritmoExtra())) * 1000 * (frenado ? ((await this.ctx.storage.get<number>("freno")) ?? 1) : 1);
         const prox = hayAlgo ? base * (0.8 + Math.random() * 0.4) : CADA_CANCELACIONES_MS;
         await this.ctx.storage.put("proxVigilancia", Date.now() + prox);
       }
@@ -191,9 +204,14 @@ export class BotDO extends DurableObject<Env> {
   private async trataError(e: any, origen: "alarma" | "navegador" = "alarma") {
     if (e instanceof SinPresupuesto) return;
     if (e instanceof Bloqueo && origen === "navegador") {
+      // Ritmo automático: cada rechazo suma 2 s al intervalo (hasta +10 s); se recupera a los 10 min sin rechazos
       const cfg = await this.config();
-      await this.ctx.storage.put("proxVigilancia", Date.now() + Math.max(5, cfg.intervaloVigilanciaS) * 1000);
-      this.log("aviso", `${e.message}. Reintento en ${Math.max(5, cfg.intervaloVigilanciaS)} s.`);
+      const extra = Math.min(10, (await this.ritmoExtra()) + 2);
+      await this.ctx.storage.put("ritmoExtra", extra);
+      await this.ctx.storage.put("ultimo403", Date.now());
+      const espera = cfg.intervaloVigilanciaS + extra;
+      await this.ctx.storage.put("proxVigilancia", Date.now() + espera * 1000);
+      this.log("aviso", `${e.message}. Reintento en ${espera} s y miro algo más despacio un rato.`);
       return;
     }
     if (e instanceof Bloqueo) {
@@ -729,7 +747,7 @@ export class BotDO extends DurableObject<Env> {
     if (ap.modo === "diaria") c.apertura = { modo: "diaria", hora: normalizaHora(ap.hora) };
     else if (ap.modo === "semanal") c.apertura = { modo: "semanal", dia: Math.min(6, Math.max(0, +ap.dia)), hora: normalizaHora(ap.hora) };
     else c.apertura = { modo: "antelacion", dias: Math.min(30, Math.max(0, +ap.dias)), hora: ap.hora ? normalizaHora(ap.hora) : null };
-    c.intervaloVigilanciaS = Math.min(600, Math.max(3, +c.intervaloVigilanciaS || 5));
+    c.intervaloVigilanciaS = Math.min(600, Math.max(2, +c.intervaloVigilanciaS || 3));
     c.ventanaReintentoS = Math.min(600, Math.max(10, +c.ventanaReintentoS || 120));
     c.adelantoMs = Math.min(2000, Math.max(0, +c.adelantoMs || 0));
     c.limiteCancelacionH = Math.max(0, +c.limiteCancelacionH || 0);

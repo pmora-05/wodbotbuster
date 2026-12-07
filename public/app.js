@@ -509,14 +509,14 @@ function vistaAjustes() {
 
     h("h2", {}, "Vigilancia de clases llenas"),
     h("div", { class: "lista" },
-      campo("Mirar cada (segundos, mínimo 3)", h("input", { type: "number", min: 3, max: 600, inputmode: "numeric", value: c.intervaloVigilanciaS, onchange: num(c, "intervaloVigilanciaS") })),
+      campo("Mirar cada (segundos, mínimo 2)", h("input", { type: "number", min: 2, max: 600, inputmode: "numeric", value: c.intervaloVigilanciaS, onchange: num(c, "intervaloVigilanciaS") })),
       filaInterruptor("Apuntarme a la lista de espera", "Si la clase está llena (función experimental)", c.listaEspera, (v) => (c.listaEspera = v))),
     h("div", { class: "botones" }, h("button", { class: "btn", onclick: (e) => conCarga(e.target, async () => {
       await api("/prueba-vigilancia", { method: "POST" });
       toast("Prueba lanzada: mira Actividad en Inicio en unos segundos");
       setTimeout(() => { refresca(); }, 5000);
     }) }, "Probar la vigilancia")),
-    h("p", { class: "ayuda" }, "Cuanto más bajo, antes cogerás una plaza que se libere, pero más veces se consulta WodBuster. Recomendado 5 s. Si en Actividad ves rechazos de WodBuster (403), súbelo a 10."),
+    h("p", { class: "ayuda" }, "Cuanto más bajo, antes cogerás una plaza que se libere, pero más veces se consulta WodBuster. Recomendado 3 s. Si WodBuster rechaza consultas (403), el bot va algo más despacio un rato y luego recupera el ritmo solo."),
     h("div", { class: "botones" }, guardaBtn(() => guardar({ config: { intervaloVigilanciaS: c.intervaloVigilanciaS, listaEspera: c.listaEspera } }))),
 
     h("h2", {}, "Avisos por email"),

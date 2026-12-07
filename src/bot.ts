@@ -482,7 +482,17 @@ export class BotDO extends DurableObject<Env> {
           this.log("info", `Vigilando ${clase.nombre} ${fechaCorta(o.fecha)} ${hhmm(o.hora)}: ${visto}${clase.llena ? " (llena)" : " → intento reservar"}`);
         }
         if (clase.llena) { await this.apuntarListaEspera(cfg, wb, o, dia); continue; }
-        const r = await this.intentaReservar(cfg, wb, o, dia, "vigilancia");
+        let r: ResultadoReserva;
+        try {
+          r = await this.intentaReservar(cfg, wb, o, dia, "vigilancia");
+        } catch (e) {
+          // Hay plaza: un rechazo suelto de WodBuster no puede costar la plaza. Reintento al segundo.
+          if (!(e instanceof Bloqueo)) throw e;
+          this.log("aviso", `WodBuster rechazó un intento (403); reintento al momento`);
+          await new Promise((res) => setTimeout(res, 1000));
+          const d2 = await wb.dia(fecha);
+          r = await this.intentaReservar(cfg, wb, o, d2, "vigilancia");
+        }
         if (r === "error" && !this.tieneMarca(`error-vig:${o.clave}`)) {
           this.marca(`error-vig:${o.clave}`);
           await this.notificar("error", `No pude reservar ${describe(o)}`, `Había plaza, pero WodBuster respondió: ${this.ultimoError || "sin mensaje"}`);

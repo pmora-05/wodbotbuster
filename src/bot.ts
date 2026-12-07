@@ -125,9 +125,29 @@ export class BotDO extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Math.max(ahora + 200, Math.min(...candidatos)));
   }
 
-  private async tick() {
+  /** Un dispositivo con la app abierta ha llamado hace poco: él despierta al bot (WodBuster solo deja pasar así). */
+  private async hayVigilante(): Promise<boolean> {
+    return Date.now() - ((await this.ctx.storage.get<number>("latido")) ?? 0) < 3 * 60_000;
+  }
+
+  /** Próximo momento en que el bot necesita trabajar. */
+  private async proximoTrabajo(): Promise<number> {
     const cfg = await this.config();
     const ahora = Date.now();
+    const c: number[] = [ahora + 60_000];
+    if (cfg.activo) {
+      const ap = this.proximasAperturas(cfg, ahora, 8 * 24)[0];
+      if (ap) c.push(ap.ts - PREPARACION_MS);
+      c.push((await this.ctx.storage.get<number>("proxVigilancia")) ?? ahora);
+      c.push((await this.ctx.storage.get<number>("proxCancelaciones")) ?? ahora);
+    }
+    return Math.max(ahora + 1000, Math.min(...c));
+  }
+
+  private async tick(origen: "alarma" | "navegador" = "alarma") {
+    const cfg = await this.config();
+    const ahora = Date.now();
+    if (origen === "alarma" && (await this.hayVigilante())) { await this.enviarBuzon(); return; }
     if (cfg.activo) {
       const ap = this.proximasAperturas(cfg, ahora, 1)[0];
       if (ap && ap.ts - ahora <= PREPARACION_MS) {
@@ -152,6 +172,7 @@ export class BotDO extends DurableObject<Env> {
         await this.ctx.storage.put("proxVigilancia", Date.now() + prox);
       }
       await this.ctx.storage.delete("erroresSeguidos");
+      if (origen === "navegador") await this.ctx.storage.delete(["freno", "frenoHasta"]);
     } catch (e: any) {
       await this.trataError(e);
     } finally {
@@ -523,6 +544,14 @@ export class BotDO extends DurableObject<Env> {
         case "GET /estado": return json(await this.estado());
         case "PUT /config": return json(await this.guardaConfig(await request.json()));
         case "POST /probar": return json(await this.probar());
+        case "POST /tick": {
+          // Latido de un dispositivo con la app abierta: el bot trabaja dentro de esta petición
+          if (!(await this.hayVigilante())) await this.ctx.storage.put("proxVigilancia", Date.now());
+          await this.ctx.storage.put("latido", Date.now());
+          await this.tick("navegador");
+          await this.programar();
+          return json({ ok: true, proximo: await this.proximoTrabajo(), ahora: Date.now() });
+        }
         case "POST /prueba-vigilancia": {
           const cfg = await this.config();
           const wb = await this.cliente(cfg);
@@ -628,6 +657,7 @@ export class BotDO extends DurableObject<Env> {
       },
       proximas, actividad,
       alarma: await this.ctx.storage.getAlarm(),
+      latido: (await this.ctx.storage.get<number>("latido")) ?? null,
       ahora,
     };
   }

@@ -63,6 +63,62 @@ async function api(ruta, { method = "GET", body } = {}) {
   return datos;
 }
 
+// ---------- Vigilante: este dispositivo despierta al bot (WodBuster solo deja pasar consultas con un navegador detrás)
+const vigilante = { trabajador: null, ultimo: null, error: null, bloqueoPantalla: null };
+const CODIGO_VIGILANTE = `
+let activo = false, base = "";
+onmessage = async (e) => {
+  if (e.data === "parar") { activo = false; return; }
+  base = e.data.base;
+  if (activo) return;
+  activo = true;
+  while (activo) {
+    let espera = 10000;
+    try {
+      const r = await fetch(base + "/api/tick", { method: "POST", credentials: "same-origin", headers: { "X-WodBot": "1", "Content-Type": "application/json" }, body: "{}" });
+      const d = await r.json().catch(() => ({}));
+      postMessage({ ok: r.ok, status: r.status, ...d });
+      if (r.status === 401) { activo = false; break; }
+      if (d.proximo) espera = Math.max(1000, Math.min(d.proximo - Date.now(), 60000));
+    } catch (err) { postMessage({ ok: false, error: String(err) }); espera = 15000; }
+    await new Promise((res) => setTimeout(res, espera));
+  }
+};`;
+
+function vigilanteActivo() { return localStorage.getItem("wodbot-vigilante") === "1"; }
+
+async function mantenPantalla() {
+  try { if ("wakeLock" in navigator && document.visibilityState === "visible" && !vigilante.bloqueoPantalla) {
+    vigilante.bloqueoPantalla = await navigator.wakeLock.request("screen");
+    vigilante.bloqueoPantalla.addEventListener("release", () => (vigilante.bloqueoPantalla = null));
+  } } catch {}
+}
+
+function arrancaVigilante() {
+  if (vigilante.trabajador) return;
+  // En un Worker para que el navegador no frene los temporizadores si la pestaña queda en segundo plano
+  vigilante.trabajador = new Worker(URL.createObjectURL(new Blob([CODIGO_VIGILANTE], { type: "text/javascript" })));
+  vigilante.trabajador.onmessage = (e) => {
+    const d = e.data;
+    if (d.ok) { vigilante.ultimo = Date.now(); vigilante.error = null; }
+    else vigilante.error = d.error || `Error ${d.status}`;
+    if (d.status === 401) { paraVigilante(false); return; }
+    if (tab === "inicio") refresca().catch(() => {});
+  };
+  vigilante.trabajador.postMessage({ base: location.origin });
+  mantenPantalla();
+}
+
+function paraVigilante(recordar = true) {
+  if (recordar) localStorage.removeItem("wodbot-vigilante");
+  vigilante.trabajador?.postMessage("parar");
+  vigilante.trabajador?.terminate();
+  vigilante.trabajador = null;
+  vigilante.bloqueoPantalla?.release().catch(() => {});
+}
+
+document.addEventListener("visibilitychange", () => { if (vigilante.trabajador) mantenPantalla(); });
+
 function toast(msg, error = false) {
   const t = document.getElementById("toast");
   t.textContent = msg;
@@ -195,6 +251,20 @@ function vistaInicio() {
       h("div", { class: "detalle", style: "color:var(--texto-suave);font-size:14px" },
         c.activo ? (est.alarma ? `Próxima comprobación: ${cuandoEs(est.alarma)}` : "Esperando") : listo ? "Actívalo para que reserve por ti" : "Completa los primeros pasos")),
     interruptor(c.activo, (v) => guardar({ config: { activo: v } }, v ? "Bot activado" : "Bot en pausa").catch((e) => toast(e.message, true)), "Activar bot"))));
+
+  if (c.activo) {
+    const aqui = !!vigilante.trabajador;
+    const otro = !aqui && est.latido && Date.now() - est.latido < 3 * 60_000;
+    bloques.push(h("div", { class: "tarjeta" + (aqui || otro ? "" : " destacada") }, h("div", { class: "estado-bot" },
+      h("div", { class: "punto" + (aqui || otro ? " on" : "") }),
+      h("div", { class: "crece", style: "flex:1" },
+        h("div", { class: "titulo", style: "font-weight:700" }, "Vigilar desde este dispositivo"),
+        h("div", { class: "detalle", style: "color:var(--texto-suave);font-size:14px" },
+          aqui ? (vigilante.error ? `Problema: ${vigilante.error}` : `Activo · última señal ${vigilante.ultimo ? cuandoEs(vigilante.ultimo) : "ahora"}. Deja esta página abierta y el equipo sin suspender.`)
+            : otro ? `Otro dispositivo está vigilando (última señal ${cuandoEs(est.latido)}).`
+            : "WodBuster solo deja trabajar al bot si hay un dispositivo con esta página abierta. Actívalo en un ordenador o tablet que quede encendido.")),
+      interruptor(aqui, (v) => { if (v) { localStorage.setItem("wodbot-vigilante", "1"); arrancaVigilante(); toast("Este dispositivo vigila"); } else { paraVigilante(); toast("Este dispositivo ya no vigila"); } pinta(); }, "Vigilar desde este dispositivo"))));
+  }
 
   const proxAp = est.proximas.filter((p) => p.estado === "pendiente").sort((a, b) => a.apertura - b.apertura)[0];
   if (proxAp) {
@@ -518,6 +588,7 @@ async function inicia() {
     const ses = await api("/sesion");
     if (!ses.autenticado) return pintaLogin(ses.configurado);
     est = await api("/estado");
+    if (vigilanteActivo()) arrancaVigilante();
     pinta();
     if (tab === "horario") cargaHorario(hoy());
   } catch (e) {

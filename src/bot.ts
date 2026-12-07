@@ -89,6 +89,16 @@ export class BotDO extends DurableObject<Env> {
         try { this.log("info", `Prueba · bot en segundo plano: ${await wb.sondeo(local(Date.now(), cfg.zona).fecha)}`); }
         catch (e: any) { this.log("info", `Prueba · bot en segundo plano: error ${e?.message ?? e}`); }
         await this.guardaCookies(wb);
+        const origen = await this.ctx.storage.get<string>("origen");
+        if (origen) {
+          try {
+            const r = await fetch(`${origen}/api/interno/sondeo`, { headers: { "X-Interno": await this.firmaInterna() } });
+            const t = await r.text();
+            let txt = `HTTP ${r.status} ${t.slice(0, 100)}`;
+            try { txt = JSON.parse(t).r ?? txt; } catch {}
+            this.log("info", `Prueba · segundo plano a través de la app: ${txt}`);
+          } catch (e: any) { this.log("info", `Prueba · segundo plano a través de la app: error ${e?.message ?? e}`); }
+        }
         return;
       }
       await this.tick();
@@ -493,11 +503,21 @@ export class BotDO extends DurableObject<Env> {
     const url = new URL(request.url);
     const ruta = url.pathname.replace(/^\/api/, "");
     try {
+      if (ruta === "/interno/sondeo") {
+        // Llamada del propio bot a sí mismo (prueba): se autentica con una firma derivada de APP_PASSWORD
+        if (request.headers.get("X-Interno") !== (await this.firmaInterna())) return json({ error: "No" }, {}, 403);
+        const cfg = await this.config();
+        const wb = await this.cliente(cfg);
+        const r = await wb.sondeo(local(Date.now(), cfg.zona).fecha);
+        await this.guardaCookies(wb);
+        return json({ r });
+      }
       if (ruta === "/sesion") return json({ autenticado: await this.autenticado(request), configurado: !!this.env.APP_PASSWORD });
       if (ruta === "/login" && request.method === "POST") return this.login(request);
       if (ruta === "/logout") return json({ ok: true }, { "Set-Cookie": cookieSesion("", 0) });
       if (!(await this.autenticado(request))) return json({ error: "No has iniciado sesión" }, {}, 401);
       if (request.method !== "GET" && request.headers.get("X-WodBot") !== "1") return json({ error: "Petición no válida" }, {}, 400);
+      if ((await this.ctx.storage.get<string>("origen")) !== url.origin) await this.ctx.storage.put("origen", url.origin);
 
       switch (`${request.method} ${ruta}`) {
         case "GET /estado": return json(await this.estado());
@@ -535,6 +555,11 @@ export class BotDO extends DurableObject<Env> {
       const status = e instanceof WodBusterError ? 502 : 400;
       return json({ error: e?.message ?? String(e) }, {}, status);
     }
+  }
+
+  private async firmaInterna(): Promise<string> {
+    const f = await crypto.subtle.sign("HMAC", await this.clave(), new TextEncoder().encode("wodbot-interno"));
+    return [...new Uint8Array(f)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   private async clave(): Promise<CryptoKey> {
